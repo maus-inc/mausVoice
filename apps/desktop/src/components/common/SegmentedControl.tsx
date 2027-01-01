@@ -1,6 +1,7 @@
 import { Box, Tab, Tabs } from "@mui/material";
 import { motion, useReducedMotion } from "framer-motion";
 import { SyntheticEvent, useId } from "react";
+import { FOCUS_RING_WIDTH } from "../../styles/a11y";
 import { springSnappy } from "../../styles/motion";
 
 export type SegmentedControlOption<Value extends string> = {
@@ -24,6 +25,8 @@ export type SegmentedControlProps<Value extends string> = {
    */
   align?: SegmentedControlAlign;
 };
+
+const RING_LAYER = 2;
 
 const activeIndicatorSx = {
   position: "absolute",
@@ -50,6 +53,26 @@ const tabSx = {
   position: "relative",
   "&.Mui-selected": {
     color: "text.primary",
+  },
+  // MUI's own tab rule outranks the theme's single-class focus ring, so a tab
+  // reached by Tab drew nothing. The ring cannot be an outline either: the
+  // track clips its children, so an outward one survives as two crescents and
+  // an inset one hides under the selected tab's indicator. Hence a layered
+  // pseudo-element, at the specificity that wins.
+  "&:focus-visible::after": {
+    content: '""',
+    position: "absolute",
+    inset: 0,
+    // Follows the tab's own radius, so the ring cannot drift from it.
+    borderRadius: "inherit",
+    border: `${FOCUS_RING_WIDTH}px solid`,
+    // The chrome accent, the same tint `theme.ts` gives every other focus ring.
+    // It reads the registered focus-ring variable rather than a literal, so the
+    // ring fades with the palette instead of swapping in one frame.
+    borderColor: "var(--app-focus-ring)",
+    pointerEvents: "none",
+    // Above the selected tab's indicator, which sits at the track's own layer.
+    zIndex: RING_LAYER,
   },
   "@media (hover: hover)": {
     "&:hover:not(.Mui-selected)": {

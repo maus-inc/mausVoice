@@ -6,6 +6,9 @@ import {
   readRepoSource,
 } from "../../test/helpers/rust-source.utils";
 
+const SHARED_REVIEW_ACTIONS = "packages/rust_pill_shared/src/review_actions.rs";
+const SHARED_REVIEW_STATE = "packages/rust_pill_shared/src/surface.rs";
+
 /**
  * Contract: the review surface behaves the same on all three native pills.
  *
@@ -32,15 +35,21 @@ describe("native pill review surface", () => {
   it.each(PILL_CRATES)(
     "gives the panel the window while a review is pending on $platform",
     ({ crate }) => {
+      // The four ownership answers moved into `impl_review_state!`, so the
+      // contract follows them to their one owner and checks that this crate
+      // still answers them from it.
       const state = readRepoSource(`${crate}/src/state.rs`);
+      expect(state).toContain("impl_review_state!(PillState)");
+
+      const shared = readRepoSource(SHARED_REVIEW_STATE);
       const ownsPanel = extractRustBlock(
-        state,
+        shared,
         "pub(crate) fn owns_panel(&self)",
       );
       expect(ownsPanel).toContain("assistant_review");
 
       const mode = extractRustBlock(
-        state,
+        shared,
         "pub(crate) fn effective_window_mode(&self)",
       );
       expect(mode).toContain("WindowMode::AssistantTyping");
@@ -56,27 +65,58 @@ describe("native pill review surface", () => {
 
   it("shapes the clickable Linux window around panel ownership", () => {
     const input = readRepoSource("packages/rust_gtk_pill/src/input.rs");
-    const region = extractRustBlock(
+    // The region is built at paint time, then the published snapshot -- not a
+    // later model state -- decides which input shape the window receives.
+    const region = extractRustBlock(input, "fn expanded_input_region(");
+    const capture = extractRustBlock(
       input,
-      "pub(crate) fn set_expanded_input_region(",
+      "pub(crate) fn capture_presented_input_shape(",
     );
-
-    expect(region).toContain("state.owns_panel()");
+    const update = extractRustBlock(
+      input,
+      "pub(crate) fn update_input_region(",
+    );
+    const paint = extractRustBlock(
+      readRepoSource("packages/rust_gtk_pill/src/pill.rs"),
+      "fn record_draw_outcome(",
+    );
+    expect(region).toContain("if state.owns_panel()");
+    expect(capture).toContain("expanded: expanded_input_region(state)");
+    expect(capture).toContain("panel: state.owns_panel()");
+    expect(paint).toContain("input::capture_presented_input_shape(state)");
+    expect(update).toContain("shape.panel || hovered || is_active");
+    expect(update).toContain("&shape.expanded");
   });
 
   it.each(PILL_CRATES)(
     "sends the entry text as typed on $platform",
     ({ crate }) => {
       const input = readRepoSource(`${crate}/src/input.rs`);
-      // The GTK pill factors the decision out so it can be tested against an
-      // injected `send`, so the contract is asserted against whichever function
-      // holds the logic rather than against a fixed name.
-      const submit = extractRustBlock(
+      // The decision lives in the shared module so it can be tested against an
+      // injected `send`. The contract follows it there and checks that each
+      // crate still routes its entry through it.
+      const caller = extractRustBlock(
         input,
-        "fn submit_entry_inner(",
-        "pub(crate) fn submit_entry(",
+        "pub(crate) fn submit_entry(state: &PillState)",
       );
+      expect(caller).toContain("&state.entry_text");
+      if (crate === "packages/rust_gtk_pill") {
+        // GTK's widget is driven from the mirror and reloaded when the review
+        // changes, so its entry cannot hold an older review's text and it has no
+        // editor generation to test.
+        expect(caller).toContain("submit_entry_inner(");
+      } else {
+        // A native editor keeps its own text across frames, so these two refuse
+        // a submission whose loaded text belongs to a frame the panel no longer
+        // shows.
+        expect(caller).toContain("submit_presented_entry(");
+        expect(caller).toContain("state.presented_entry_is_current()");
+      }
 
+      const submit = extractRustBlock(
+        readRepoSource(SHARED_REVIEW_ACTIONS),
+        "fn submit_entry_inner(",
+      );
       expect(submit).toContain("entry_text.borrow().clone()");
       // Trimming is only allowed to answer "is there anything to send".
       expect(submit).not.toContain("borrow().trim().to_string()");
@@ -84,9 +124,34 @@ describe("native pill review surface", () => {
     },
   );
 
+  it.each(PILL_CRATES)(
+    "refuses a click drawn for a panel owner that has since changed on $platform",
+    ({ crate }) => {
+      const input = readRepoSource(`${crate}/src/input.rs`);
+      // The marker stops at the name so a change to the parameters does not
+      // read as a missing handler; the press origin is asserted below instead.
+      const handler = extractRustBlock(input, "pub(crate) fn handle_click(");
+      // The regions are the ones the last frame presented. A frame that failed
+      // after the panel owner changed leaves buttons on screen that were drawn
+      // for something else, and those must act on nothing.
+      expect(handler).toContain("presented_owner.borrow().is_current()");
+      expect(handler).toMatch(
+        /if !state\.presented_owner\.borrow\(\)\.is_current\(\) \{/,
+      );
+      expect(handler).toContain("click_at(");
+      // A press answers where it began, so the release point alone cannot decide
+      // a click. Every backend forwards the origin into the shared walk.
+      expect(handler).toContain("began_on_body,");
+    },
+  );
+
   it("clears the GTK entry text only when the desktop received it", () => {
     const input = readRepoSource("packages/rust_gtk_pill/src/input.rs");
-    const submit = extractRustBlock(input, "fn submit_entry_inner(");
+    expect(input).toContain("submit_entry_inner");
+    const submit = extractRustBlock(
+      readRepoSource(SHARED_REVIEW_ACTIONS),
+      "fn submit_entry_inner(",
+    );
 
     // A failed write means the pipe is gone, so the one copy of the user's text
     // must survive: clearing it would destroy a transcript nothing can re-send.
@@ -103,7 +168,11 @@ describe("native pill review surface", () => {
 
   it("clears the Windows entry text only when the desktop received it", () => {
     const input = readRepoSource("packages/rust_windows_pill/src/input.rs");
-    const submit = extractRustBlock(input, "fn submit_entry_inner(");
+    expect(input).toContain("submit_entry_inner");
+    const submit = extractRustBlock(
+      readRepoSource(SHARED_REVIEW_ACTIONS),
+      "fn submit_entry_inner(",
+    );
 
     // The Windows pill used to clear the entry unconditionally, so a write that
     // never reached the desktop destroyed the user's only copy of an edited
@@ -164,10 +233,20 @@ describe("native pill review surface", () => {
     const pill = readRepoSource("packages/rust_windows_pill/src/pill.rs");
     const handler = extractRustBlock(pill, "fn handle_edit_message(msg: &MSG)");
 
-    // Clearing the control has to follow a decision actually leaving the pill,
-    // otherwise a blank-looking entry erases the transcript for nothing.
+    // Only the submit result may clear the editor: an empty or failed send must
+    // leave the user's text intact. The helper also invalidates the native editor
+    // when clearing it fails, so it cannot remain visible with stale contents.
     expect(handler).toMatch(
-      /if sent \{\s*unsafe \{\s*let _ = SetWindowTextW\(edit, w!\(""\)\);/,
+      /let sent = STATE\.with\([\s\S]*?Some\(ref state\) => input::submit_entry\(state\),[\s\S]*?None => false,[\s\S]*?\);\s*if sent \{\s*clear_edit_control\(\);\s*\}/,
+    );
+    expect(handler.match(/clear_edit_control\(\)/g)).toHaveLength(1);
+    const clear = extractRustBlock(pill, "pub(crate) fn clear_edit_control()");
+    expect(clear).toMatch(
+      /if !set_edit_text\(""\) \{\s*invalidate_edit_control\(\);\s*\}/,
+    );
+    const setter = extractRustBlock(pill, "fn set_edit_text(text: &str)");
+    expect(setter).toMatch(
+      /SetWindowTextW\(edit, PCWSTR\(wide\.as_ptr\(\)\)\)\.is_ok\(\)/,
     );
   });
 });

@@ -131,6 +131,15 @@ impl HoverIntent {
         self.hovered
     }
 
+    /// The last pointer sample, or `None` before the first one.
+    ///
+    /// The paint path reads this to answer per-control hover, so the side
+    /// controls can brighten under the pointer on every platform from the same
+    /// sample the hover state machine already keeps.
+    pub fn pointer(&self) -> Option<(f64, f64)> {
+        self.seeded.then_some((self.last_x, self.last_y))
+    }
+
     /// Force back to unhovered, for decisive exits the grace must not delay
     /// (leaving the tracking area). Returns the previous hovered flag so the
     /// caller can send the exit edge exactly when one is owed.
@@ -278,6 +287,16 @@ mod tests {
             now,
             pointer_down: true,
         }
+    }
+
+    #[test]
+    fn the_pointer_sample_is_absent_until_the_first_frame() {
+        let mut hover = HoverIntent::new();
+        assert_eq!(hover.pointer(), None);
+        hover.advance(&frame(false, 42.0, 0.0));
+        assert_eq!(hover.pointer(), Some((42.0, 0.0)));
+        hover.advance(&frame(false, 84.0, 1.0));
+        assert_eq!(hover.pointer(), Some((84.0, 0.0)));
     }
 
     #[test]

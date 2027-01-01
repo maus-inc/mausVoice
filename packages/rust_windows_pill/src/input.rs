@@ -1,34 +1,7 @@
-use crate::constants::{EXPANDED_PILL_WIDTH, MIN_PILL_WIDTH, PILL_AREA_HEIGHT};
 use crate::ipc::{self, OutMessage};
-use crate::state::{ClickAction, PillState};
+use crate::state::{ClickAction, ClickRegion, PillState};
 
-/// A23: Dispatch haptic/audio feedback to the desktop process.
-pub(crate) fn send_haptic(kind: &str) {
-    ipc::send(&OutMessage::HapticFeedback {
-        kind: kind.to_string(),
-    });
-}
-
-/// Report a review decision back to the desktop. The id travels with the
-/// decision so a late click on a card that has already been replaced is
-/// discarded instead of applied to the next transcript.
-fn send_review_decision_with(
-    review_id: &str,
-    action: &str,
-    text: Option<String>,
-    send: impl FnOnce(&OutMessage) -> bool,
-) -> bool {
-    send(&OutMessage::ReviewDecision {
-        review_id: review_id.to_string(),
-        action: action.to_string(),
-        text,
-    })
-}
-
-/// [`send_review_decision_with`] over the desktop's pipe.
-pub(crate) fn send_review_decision(review_id: &str, action: &str, text: Option<String>) -> bool {
-    send_review_decision_with(review_id, action, text, ipc::send)
-}
+pub(crate) use rust_pill_shared::review_actions::{send_haptic, send_review_decision};
 
 /// Send whatever the entry holds.
 ///
@@ -42,61 +15,33 @@ pub(crate) fn send_review_decision(review_id: &str, action: &str, text: Option<S
 /// in the entry: the pipe it would be re-sent on is the one that just failed,
 /// so the entry is the only remaining copy.
 pub(crate) fn submit_entry(state: &PillState) -> bool {
-    submit_entry_inner(
+    rust_pill_shared::review_actions::submit_presented_entry(
         &state.entry_text,
         state.pending_review_id().as_deref(),
+        state.presented_entry_is_current(),
         ipc::send,
     )
 }
 
-/// The body of [`submit_entry`], with the entry and the sink as parameters so
-/// the decision can be tested without a `PillState` (which has no constructor)
-/// or a live desktop pipe.
-fn submit_entry_inner(
-    entry_text: &std::cell::RefCell<String>,
-    review_id: Option<&str>,
-    send: impl FnOnce(&OutMessage) -> bool,
-) -> bool {
-    // Send the text exactly as the user left it. Spacing at either end can be
-    // deliberate when the transcript lands in a document, so trimming is only
-    // ever used to decide whether there is anything to send.
-    let text = entry_text.borrow().clone();
-    if text.trim().is_empty() {
-        return false;
+pub(crate) fn handle_click(state: &PillState, x: f64, y: f64, began_on_body: bool) {
+    // An old frame's buttons cannot act on a replacement panel or review.
+    if !state.presented_owner.borrow().is_current() {
+        return;
     }
-    // The insert decision goes out through the one function that builds it, so
-    // the message shape has a single owner: the desktop's action vocabulary
-    // changes here and nowhere else.
-    let sent = match review_id {
-        Some(review_id) => send_review_decision_with(review_id, "insert", Some(text), send),
-        None => send(&OutMessage::TypedMessage { text }),
-    };
-    // Cleared only when the desktop actually received it. This runs in the
-    // entry's activate handler, so there is no retry here: a failed write
-    // means the pipe is gone and nothing would consume one. That is exactly
-    // why the text must stay — the one copy the user has cannot be re-sent
-    // down a pipe that has just failed, so clearing it destroys it outright.
-    if sent {
-        *entry_text.borrow_mut() = String::new();
-        true
-    } else {
-        false
-    }
-}
-
-pub(crate) fn handle_click(state: &PillState, x: f64, y: f64) {
-    crate::draw::refresh_selector_click_regions(state);
-    let (ox, oy) = state.content_offset();
-    let x = x - ox;
-    let y = y - oy;
-
-    let regions = state.click_regions.borrow();
-    for region in regions.iter().rev() {
-        if region.contains(x, y) {
-            dispatch_click(state, &region.action);
-            return;
-        }
-    }
+    // No refresh here. The live regions are written by `publish_staged_regions`, and only
+    // for a frame that reached the screen, so they already describe what the user can see.
+    // Rebuilding them from the *current* layout before dispatch undid that: a frame that
+    // moved the selector below the pill and was then rejected by `UpdateLayeredWindow`
+    // still left the user looking at the selector above it, and a click on the arrow they
+    // could see missed because the regions had been replaced with the rejected layout.
+    let (ox, oy) = state.hit_content_offset();
+    rust_pill_shared::interaction::click_at(
+        state,
+        &state.click_regions.borrow(),
+        x - ox,
+        y - oy,
+        began_on_body,
+    );
 }
 
 fn entry_text(state: &PillState) -> String {
@@ -118,61 +63,33 @@ fn switch_style(direction: &str) {
     });
 }
 
-fn close_assistant(state: &PillState) {
-    // Closing the panel while a transcript is under review is a cancel
-    // decision, not a silent dismissal: the desktop needs an answer to release
-    // the queued reviews.
-    match pending_review_id(state) {
-        Some(review_id) => {
-            let _ = send_review_decision(&review_id, "cancel", None);
-        }
-        None => {
-            let _ = ipc::send(&OutMessage::AssistantClose);
-        }
-    }
-}
-
-fn insert_review(state: &PillState, review_id: &str) {
-    // The entry is the transcript, edits included, and it travels exactly as
-    // the user left it. An empty one has nothing to insert, so the card simply
-    // stays up.
-    let text = entry_text(state);
-    if !text.trim().is_empty() {
-        send_review_decision(review_id, "insert", Some(text));
-    }
-}
-
-fn open_in_new(state: &PillState) {
-    let Some(review_id) = pending_review_id(state) else {
-        if let Some(ref id) = *state.assistant_conversation_id.borrow() {
-            ipc::send(&OutMessage::OpenConversation {
-                conversation_id: id.clone(),
-            });
-        }
-        ipc::send(&OutMessage::AssistantClose);
-        return;
-    };
-    // The desktop receives this exact edit and settles the review only after
-    // its caller confirms it is durable.
-    let text = entry_text(state);
-    send_review_decision(&review_id, "open", Some(text));
-}
-
-fn resolve_permission(permission_id: &str, status: &str, always_allow: bool) {
-    ipc::send(&OutMessage::ResolvePermission {
-        permission_id: permission_id.to_string(),
-        status: status.to_string(),
-        always_allow,
-    });
-}
-
 fn submit_send_button(state: &PillState) {
     if submit_entry(state) {
         crate::pill::clear_edit_control();
     }
 }
 
-fn dismiss_flash(state: &PillState, reject: bool) {
+/// Answer the banner the click was painted on.
+///
+/// `token` comes from the hit region, not from current state. A banner can be
+/// replaced between the paint that registered the region and the click that lands
+/// on it, so the token and the generation both have to match before anything is
+/// dismissed. The comparison is `flash_banner::is_current_action`, which the GTK
+/// backend also uses, so one rule decides what "still the banner on screen" means.
+fn dismiss_flash(state: &PillState, token: &str, generation: u64, reject: bool) {
+    let current = if reject {
+        state.flash_reject_action.borrow().clone()
+    } else {
+        state.flash_action.borrow().clone()
+    };
+    if !rust_pill_shared::flash_banner::is_current_action(
+        generation,
+        state.flash_generation.get(),
+        token,
+        current.as_deref(),
+    ) {
+        return;
+    }
     rust_pill_shared::flash_banner::dismiss_flash(state, reject, |action| {
         ipc::send(&OutMessage::ToastAction {
             action: action.to_string(),
@@ -180,101 +97,37 @@ fn dismiss_flash(state: &PillState, reject: bool) {
     });
 }
 
-fn dispatch_click(state: &PillState, action: &ClickAction) {
-    match action {
-        ClickAction::Pill => {
-            // A pending review owns the pill surface: the transcript must be
-            // answered (or cancelled) before a body click can start dictation
-            // or an assistant turn again.
-            if state.assistant_review.borrow().is_some() {
-                return;
-            }
-            // Loading owns the current operation; another body click must not
-            // emit feedback or start a second action.
-            if !rust_pill_shared::can_emit_interaction_feedback(
-                true,
-                state.phase.get() == crate::ipc::Phase::Loading,
-            ) {
-                return;
-            }
-            // The recording chime owns the pill-body click. The desktop side
-            // plays start/stop clips for the same event, so emitting a thock
-            // here doubled the sound.
-            if state.assistant_active.get() {
-                ipc::send(&OutMessage::AgentTalk);
-            } else {
-                ipc::send(&OutMessage::Click);
-            }
-        }
-        ClickAction::StyleForward => switch_style("forward"),
-        ClickAction::StyleBackward => switch_style("backward"),
-        ClickAction::AssistantClose => close_assistant(state),
-        ClickAction::ReviewInsert(id) => insert_review(state, id),
-        ClickAction::ReviewCopy(id) => {
-            send_review_decision(id, "copy", Some(entry_text(state)));
-        }
-        ClickAction::ReviewEdit(id) => {
-            send_review_decision(id, "edit", Some(entry_text(state)));
-        }
-        ClickAction::ReviewCancel(id) => {
-            let _ = send_review_decision(id, "cancel", None);
-        }
-        ClickAction::OpenInNew => open_in_new(state),
-        ClickAction::KeyboardButton => {
-            ipc::send(&OutMessage::EnableTypeMode);
-        }
-        ClickAction::CancelDictation => {
-            send_haptic("deep");
-            ipc::send(&OutMessage::CancelDictation);
-        }
-        ClickAction::PauseDictation => {
-            ipc::send(&OutMessage::PauseDictation);
-        }
-        ClickAction::ResumeDictation => {
-            ipc::send(&OutMessage::ResumeDictation);
-        }
-        ClickAction::PermissionAllow(id) => resolve_permission(id, "allowed", false),
-        ClickAction::PermissionDeny(id) => resolve_permission(id, "denied", false),
-        ClickAction::PermissionAlwaysAllow(id) => resolve_permission(id, "allowed", true),
-        ClickAction::SendButton => submit_send_button(state),
-        ClickAction::InputField => crate::pill::focus_edit_control(),
-        ClickAction::FlashAction => dismiss_flash(state, false),
-        ClickAction::FlashReject => dismiss_flash(state, true),
+rust_pill_shared::impl_click_host!(PillState, crate::ipc::Phase, {
+    fn focus_entry(&self) {
+        crate::pill::focus_edit_control();
     }
-}
+});
 
 /// Returns true if the given point is on the pill body itself
 /// (not on a button or interactive element). Used for long-press detection.
 pub(crate) fn is_on_pill_at(state: &PillState, x: f64, y: f64) -> bool {
-    let (ox, oy) = state.content_offset();
+    let (ox, oy) = state.hit_content_offset();
     let x = x - ox;
     let y = y - oy;
-    let dw = state.draw_width.get();
-    let dh = state.draw_height.get();
 
     if state.owns_panel() || state.panel_open_t.get() > 0.1 {
         return false;
     }
 
-    let pill_area_top = dh - PILL_AREA_HEIGHT;
-    let expand_t = state.expand_t.get();
-    let pill_w = crate::gfx::lerp(MIN_PILL_WIDTH, EXPANDED_PILL_WIDTH, expand_t);
-    let hit_x = (dw - pill_w) / 2.0;
+    // Press eligibility and click dispatch both use the published layout
+    // region; boundary deformation does not change interaction geometry.
+    let regions = state.click_regions.borrow();
+    topmost_hit_is_body(&regions, x, y)
+}
 
-    if x >= hit_x && x <= hit_x + pill_w && y >= pill_area_top && y <= dh {
-        let regions = state.click_regions.borrow();
-        for region in regions.iter().rev() {
-            if matches!(region.action, ClickAction::Pill) {
-                continue;
-            }
-            if region.contains(x, y) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    false
+/// Match click dispatch's paint order: a control underneath the body does not
+/// obscure it, while a control painted above it takes the press.
+fn topmost_hit_is_body(regions: &[ClickRegion], x: f64, y: f64) -> bool {
+    regions
+        .iter()
+        .rev()
+        .find(|region| region.contains(x, y))
+        .is_some_and(|region| matches!(region.action, ClickAction::Pill))
 }
 
 pub(crate) fn handle_scroll(state: &PillState, delta: f64) {
@@ -297,7 +150,108 @@ pub(crate) fn handle_scroll(state: &PillState, delta: f64) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn body_hit_follows_painted_order() {
+        use super::{topmost_hit_is_body, ClickAction, ClickRegion};
+        let body = ClickRegion::rect(0.0, 0.0, 20.0, 20.0, ClickAction::Pill);
+        let control = ClickRegion::rect(0.0, 0.0, 10.0, 10.0, ClickAction::InputField);
+        assert!(topmost_hit_is_body(
+            &[control.clone(), body.clone()],
+            5.0,
+            5.0
+        ));
+        assert!(!topmost_hit_is_body(
+            &[body.clone(), control.clone()],
+            5.0,
+            5.0
+        ));
+        assert!(topmost_hit_is_body(&[body, control], 15.0, 15.0));
+        assert!(!topmost_hit_is_body(&[], 5.0, 5.0));
+    }
+
     use super::*;
+    use rust_pill_shared::review_actions::submit_entry_inner;
+    use std::cell::RefCell;
+
+    /// The production call, so a test drives the same guard the click does.
+    fn submit_presented_entry_with(
+        state: &PillState,
+        send: impl FnOnce(&OutMessage) -> bool,
+    ) -> bool {
+        rust_pill_shared::review_actions::submit_presented_entry(
+            &state.entry_text,
+            state.pending_review_id().as_deref(),
+            state.presented_entry_is_current(),
+            send,
+        )
+    }
+
+    #[test]
+    fn submitted_text_must_belong_to_the_presented_entry() {
+        use crate::state::PresentedEditLayout;
+        let state = PillState::default();
+        let review = |id: &str| crate::ipc::PillReview {
+            id: id.to_string(),
+            text: String::new(),
+            edit_label: None,
+            insert_label: None,
+            copy_label: None,
+            cancel_label: None,
+            hint: None,
+        };
+        *state.assistant_review.borrow_mut() = Some(review("a"));
+        *state.entry_text.borrow_mut() = "first".into();
+        state.presented_edit_layout.set(Some(PresentedEditLayout {
+            x: 0.0,
+            y: 0.0,
+            width: 80.0,
+            height: 20.0,
+            alpha: 255,
+        }));
+        state.presented_owner.borrow_mut().stage();
+        state.presented_owner.borrow_mut().publish();
+
+        *state.assistant_review.borrow_mut() = Some(review("b"));
+        *state.entry_text.borrow_mut() = "replacement".into();
+        state.presented_owner.borrow_mut().changed();
+        state.presented_owner.borrow_mut().stage(); // rejected upload
+        assert!(!submit_presented_entry_with(&state, |_| panic!(
+            "stale button sent"
+        )));
+        assert_eq!(state.entry_text.borrow().as_str(), "replacement");
+        state.presented_owner.borrow_mut().publish();
+        let sent = RefCell::new(None);
+        assert!(submit_presented_entry_with(&state, |msg| {
+            *sent.borrow_mut() = Some(serde_json::to_string(msg).unwrap());
+            true
+        }));
+        assert_eq!(
+            sent.borrow().as_deref(),
+            Some(
+                r#"{"type":"review_decision","review_id":"b","action":"insert","text":"replacement"}"#
+            )
+        );
+
+        // A plain assistant message still submits when its own frame is accepted.
+        *state.assistant_review.borrow_mut() = None;
+        state.assistant_active.set(true);
+        *state.assistant_input_mode.borrow_mut() = "type".into();
+        *state.entry_text.borrow_mut() = "hello".into();
+        state.presented_owner.borrow_mut().changed();
+        assert!(!submit_presented_entry_with(&state, |_| panic!(
+            "old review sent a message"
+        )));
+        state.presented_owner.borrow_mut().stage();
+        state.presented_owner.borrow_mut().publish();
+        assert!(submit_presented_entry_with(&state, |msg| {
+            *sent.borrow_mut() = Some(serde_json::to_string(msg).unwrap());
+            true
+        }));
+        assert_eq!(
+            sent.borrow().as_deref(),
+            Some(r#"{"type":"typed_message","text":"hello"}"#)
+        );
+    }
 
     /// The entry is the user's only copy of what they typed. Clearing it after
     /// a write that never reached the desktop destroys text that cannot be

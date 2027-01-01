@@ -1,7 +1,7 @@
 # Native overlay pill — dictation (`native-pill`)
 
 - Status: **recreated** — painted by a separate native process (rust_macos_pill, Cairo) outside the webview; direct reuse impossible. Canvas recreation from exact constants.
-- Source of truth: `packages/rust_macos_pill/src/constants.rs`, `draw.rs`, `state.rs`, `gfx.rs`, `packages/rust_pill_shared/src/lib.rs`, `apps/desktop/src/components/root/OverlaySyncSideEffects.ts` (payload).
+- Source of truth: `packages/rust_pill_shared/src/{panel,metrics}.rs`, `packages/rust_macos_pill/src/constants.rs`, `draw.rs`, `state.rs`, `gfx.rs`, `apps/desktop/src/components/root/OverlaySyncSideEffects.ts` (payload).
 - Used in: native overlay window. Phases idle/recording/loading/paused; sizes dictation/assistant_compact/expanded/typing. Placement configured by PillPlacementSetting.
 
 ## Purpose

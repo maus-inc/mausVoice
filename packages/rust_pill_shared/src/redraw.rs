@@ -35,6 +35,9 @@ pub struct RedrawSignals<'a> {
     pub spring_velocities: [f64; SPRING_VELOCITY_COUNT],
     pub selector_blend_velocity: f64,
     pub crossing_animating: bool,
+    /// Motion the spring list cannot report: a boundary deformation settling or a
+    /// reduced-motion selector jump that writes its target without a spring.
+    pub motion_beyond_springs: bool,
     /// Any effect or broadcast painted over the base pill.
     pub effects_active: bool,
     pub ring: &'a RingState,
@@ -56,6 +59,7 @@ pub fn needs_redraw(signals: &RedrawSignals<'_>) -> bool {
             .any(|velocity| *velocity != 0.0)
         || signals.selector_blend_velocity != 0.0
         || signals.crossing_animating
+        || signals.motion_beyond_springs
         || signals.effects_active
         || signals.long_press_active
         || signals.dragging
@@ -135,6 +139,8 @@ macro_rules! needs_redraw_expr {
                 ],
                 selector_blend_velocity: $state.selector_placement.borrow().blend_velocity(),
                 crossing_animating: $state.crossing.borrow().animating(),
+                motion_beyond_springs: $state.boundary.borrow().needs_frame()
+                    || $state.selector_placement.borrow().jumped(),
                 effects_active: $state.fireworks_active.get()
                     || $state.flame_active.get()
                     || $state.flash_visible.get()
@@ -160,7 +166,11 @@ macro_rules! needs_redraw_expr {
 macro_rules! needs_redraw_method {
     () => {
         pub(crate) fn needs_redraw(&self) -> bool {
+            // The boundary rig's own motion (and the reduced-motion selector jump)
+            // move the canvas without a spring velocity, so `visible_motion_is_running`
+            // is the superset that keeps the shared spring gate from missing them.
             $crate::needs_redraw_expr!(self, self.phase.get() != Phase::Idle)
+                || $crate::visible_motion_is_running(self)
         }
     };
     ($extra_field:ident) => {
@@ -169,7 +179,7 @@ macro_rules! needs_redraw_method {
                 self,
                 self.phase.get() != Phase::Idle,
                 self.$extra_field.get() > 0.0
-            )
+            ) || $crate::visible_motion_is_running(self)
         }
     };
 }
@@ -187,6 +197,7 @@ mod tests {
             spring_velocities: velocities,
             selector_blend_velocity: 0.0,
             crossing_animating: false,
+            motion_beyond_springs: false,
             effects_active: false,
             ring,
             long_press_active: false,
@@ -211,6 +222,21 @@ mod tests {
             velocities[index] = 0.5;
             assert!(needs_redraw(&idle(&ring, velocities)), "velocity {index}");
         }
+    }
+
+    #[test]
+    fn motion_beyond_the_springs_keeps_the_surface_live() {
+        // A settling boundary deformation, or a reduced-motion selector jump, moves the
+        // painted surface while every spring velocity is zero. Without this term the gate
+        // reports a still surface and the last deformed frame lingers. The mutation
+        // `|| false && signals.motion_beyond_springs` disables the term and fails here.
+        let ring = RingState::new();
+        let base = idle(&ring, [0.0; SPRING_VELOCITY_COUNT]);
+        assert!(!needs_redraw(&base), "the idle baseline must be still");
+        assert!(needs_redraw(&RedrawSignals {
+            motion_beyond_springs: true,
+            ..base
+        }));
     }
 
     #[test]

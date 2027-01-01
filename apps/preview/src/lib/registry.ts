@@ -1870,8 +1870,10 @@ export const REGISTRY: RegistryEntry[] = [
     category: "pill",
     status: "recreated",
     statusNote:
-      "Rendered by a separate native process (rust_macos_pill, Cairo canvas) outside the webview — direct reuse is impossible. Recreated in SVG/Canvas from exact constants in packages/rust_macos_pill/src/constants.rs + draw.rs (geometry, alphas, waveform physics, spring).",
+      "Rendered by a separate native process (rust_macos_pill, Cairo canvas) outside the webview — direct reuse is impossible. Recreated in SVG/Canvas from the shared constants in packages/rust_pill_shared/src/{panel,metrics}.rs plus packages/rust_macos_pill/src/{constants,draw}.rs (geometry, alphas, waveform physics, spring).",
     sources: [
+      "packages/rust_pill_shared/src/panel.rs",
+      "packages/rust_pill_shared/src/metrics.rs",
       "packages/rust_macos_pill/src/constants.rs",
       "packages/rust_macos_pill/src/draw.rs",
       "packages/rust_macos_pill/src/state.rs",
@@ -1893,8 +1895,8 @@ export const REGISTRY: RegistryEntry[] = [
         step: 2,
         unit: "px",
         target: { kind: "recreated", key: "expandedW" },
-        mapsTo: `constants.rs → EXPANDED_PILL_WIDTH 120 (MIN 48). Live here; edit Rust + rebuild pill to persist.`,
-        patch: `pub(crate) const EXPANDED_PILL_WIDTH: f64 = 120.0;`,
+        mapsTo: `rust_pill_shared::metrics → EXPANDED_PILL_WIDTH 120 (MIN 48). Live here; edit Rust + rebuild pill to persist.`,
+        patch: `pub const EXPANDED_PILL_WIDTH: f64 = 120.0;`,
       },
       {
         key: "expanded-h",
@@ -1906,8 +1908,8 @@ export const REGISTRY: RegistryEntry[] = [
         step: 1,
         unit: "px",
         target: { kind: "recreated", key: "expandedH" },
-        mapsTo: `constants.rs → EXPANDED_PILL_HEIGHT 32 (MIN 6). Live here; edit Rust + rebuild pill to persist.`,
-        patch: `pub(crate) const EXPANDED_PILL_HEIGHT: f64 = 32.0;`,
+        mapsTo: `rust_pill_shared::metrics → EXPANDED_PILL_HEIGHT 32 (MIN 6). Live here; edit Rust + rebuild pill to persist.`,
+        patch: `pub const EXPANDED_PILL_HEIGHT: f64 = 32.0;`,
       },
       {
         key: "radius",
@@ -1919,8 +1921,8 @@ export const REGISTRY: RegistryEntry[] = [
         step: 1,
         unit: "px",
         target: { kind: "recreated", key: "radius" },
-        mapsTo: `constants.rs → EXPANDED_RADIUS 16 (radius locked to shortest side via draw::pill_radius). Live here; edit Rust to persist.`,
-        patch: `pub(crate) const EXPANDED_RADIUS: f64 = 16.0;`,
+        mapsTo: `rust_pill_shared::metrics → EXPANDED_RADIUS 16 (radius locked to shortest side via draw::pill_radius). Live here; edit Rust to persist.`,
+        patch: `pub const EXPANDED_RADIUS: f64 = 16.0;`,
       },
       {
         key: "bg-active",
@@ -1931,7 +1933,7 @@ export const REGISTRY: RegistryEntry[] = [
         max: 1,
         step: 0.01,
         target: { kind: "recreated", key: "bgActive" },
-        mapsTo: `constants.rs → ACTIVE_BG_ALPHA 0.92 (IDLE 0.6), black fill; BORDER_ALPHA 0.3 white stroke. Live here; edit Rust to persist.`,
+        mapsTo: `constants.rs → ACTIVE_BG_ALPHA 0.92 (IDLE 0.6), black fill; rust_pill_shared::metrics → BORDER_ALPHA 0.3 white stroke. Live here; edit Rust to persist.`,
         patch: `pub(crate) const ACTIVE_BG_ALPHA: f64 = 0.92;`,
       },
       {
@@ -1941,11 +1943,11 @@ export const REGISTRY: RegistryEntry[] = [
         default: 200,
         target: {
           kind: "source",
-          file: "packages/rust_macos_pill/src/constants.rs",
+          file: "packages/rust_pill_shared/src/metrics.rs",
           line: "SPRING_STIFFNESS",
         },
-        mapsTo: `constants.rs → SPRING_STIFFNESS 200 — patch-only (native frame loop)`,
-        patch: `pub(crate) const SPRING_STIFFNESS: f64 = 200.0;`,
+        mapsTo: `rust_pill_shared::metrics → SPRING_STIFFNESS 200 — patch-only (native frame loop)`,
+        patch: `pub const SPRING_STIFFNESS: f64 = 200.0;`,
       },
     ],
   },
@@ -1957,7 +1959,7 @@ export const REGISTRY: RegistryEntry[] = [
     statusNote:
       "Same native process as the pill (rust_macos_pill draw.rs panel section) — direct reuse impossible. Recreated from exact PANEL_* constants (sizes, radius 24, bg 0.96, border 0.12, input 48, permission/review card geometry).",
     sources: [
-      "packages/rust_macos_pill/src/constants.rs (PANEL_*)",
+      "packages/rust_pill_shared/src/panel.rs (PANEL_*)",
       "packages/rust_macos_pill/src/draw.rs (panel section)",
     ],
     usedIn: [
@@ -1975,8 +1977,8 @@ export const REGISTRY: RegistryEntry[] = [
         step: 1,
         unit: "px",
         target: { kind: "recreated", key: "radius" },
-        mapsTo: `constants.rs → PANEL_RADIUS 24. Live here; edit Rust + rebuild pill to persist.`,
-        patch: `pub(crate) const PANEL_RADIUS: f64 = 24.0;`,
+        mapsTo: `rust_pill_shared::panel → PANEL_RADIUS 24. Live here; edit Rust + rebuild pill to persist.`,
+        patch: `pub const PANEL_RADIUS: f64 = 24.0;`,
       },
       {
         key: "bg",
@@ -1987,8 +1989,8 @@ export const REGISTRY: RegistryEntry[] = [
         max: 1,
         step: 0.01,
         target: { kind: "recreated", key: "bg" },
-        mapsTo: `constants.rs → PANEL_BG_ALPHA 0.96 (black), PANEL_BORDER_ALPHA 0.12 white. Live here; edit Rust to persist.`,
-        patch: `pub(crate) const PANEL_BG_ALPHA: f64 = 0.96;`,
+        mapsTo: `rust_pill_shared::panel → PANEL_BG_ALPHA 0.96 (black), PANEL_BORDER_ALPHA 0.12 white. Live here; edit Rust to persist.`,
+        patch: `pub const PANEL_BG_ALPHA: f64 = 0.96;`,
       },
       {
         key: "compact-w",
@@ -1998,10 +2000,10 @@ export const REGISTRY: RegistryEntry[] = [
         unit: "px",
         target: {
           kind: "source",
-          file: "packages/rust_macos_pill/src/constants.rs",
+          file: "packages/rust_pill_shared/src/panel.rs",
         },
-        mapsTo: `constants.rs → PANEL_COMPACT_WIDTH 424 / EXPANDED 572; window 452×144 / 600×282 / 600×362 — patch-only`,
-        patch: `PANEL_COMPACT_WIDTH = 424.0; PANEL_EXPANDED_WIDTH = 572.0;`,
+        mapsTo: `rust_pill_shared::panel → PANEL_COMPACT_WIDTH 424 / EXPANDED 572; window 452×144 / 600×282 / 600×362 — patch-only`,
+        patch: `pub const PANEL_COMPACT_WIDTH: f64 = 424.0;\npub const PANEL_EXPANDED_WIDTH: f64 = 572.0;`,
       },
     ],
   },

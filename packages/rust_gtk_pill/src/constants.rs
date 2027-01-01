@@ -1,37 +1,20 @@
-use std::f64::consts::PI;
+pub(crate) use rust_pill_shared::window::{
+    DICTATION_WINDOW_HEIGHT, DICTATION_WINDOW_WIDTH, WINDOW_H_TYPING, WINDOW_W_TYPING,
+};
 
-pub(crate) const TAU: f64 = PI * 2.0;
+// Shared pill metrics live in one place, so a size change lands once.
+pub(crate) use rust_pill_shared::controls::CONTROL_SIZE;
+pub(crate) use rust_pill_shared::metrics::*;
 
 // ── Dictation pill layout ──────────────────────────────────────────
-pub(crate) const DICTATION_WINDOW_WIDTH: i32 = 200;
-pub(crate) const DICTATION_WINDOW_HEIGHT: i32 = 86;
 pub(crate) const MARGIN_BOTTOM: i32 = 8;
 
 pub(crate) const CANCEL_FLASH_DURATION: f64 = 0.4;
 
-// Long-press timing, pointer travel, ring colour and the drag inflation scale
-// live in `rust_pill_shared`, so every platform draws the gesture from one
-// source of truth.
-
-pub(crate) const MIN_PILL_WIDTH: f64 = 48.0;
-pub(crate) const MIN_PILL_HEIGHT: f64 = 6.0;
-pub(crate) const EXPANDED_PILL_WIDTH: f64 = 120.0;
-pub(crate) const EXPANDED_PILL_HEIGHT: f64 = 32.0;
-
-/// Upper bound for the pill corner radius. The radius actually painted is
-/// derived from the pill's live geometry (`draw::pill_radius`) so the corner
-/// rounding stays locked to the shortest side while the pill grows.
-pub(crate) const EXPANDED_RADIUS: f64 = 16.0;
-pub(crate) const IDLE_BG_ALPHA: f64 = 0.6;
-pub(crate) const ACTIVE_BG_ALPHA: f64 = 0.92;
-pub(crate) const BORDER_ALPHA: f64 = 0.3;
-
-pub(crate) const SPRING_STIFFNESS: f64 = 200.0;
 pub(crate) const SPRING_DT: f64 = 0.016;
 
 // ── Tooltip (style selector) ──────────────────────────────────────
 pub(crate) const TOOLTIP_HEIGHT: f64 = 24.0;
-pub(crate) const TOOLTIP_GAP: f64 = rust_pill_shared::placement::PLACEMENT_GAP;
 /// Distance the tooltip slides upward as it fades in.
 pub(crate) const TOOLTIP_ENTRY_SLIDE: f64 = 4.0;
 /// Animation progress at which the tooltip counts as on screen.
@@ -42,128 +25,20 @@ pub(crate) const TOOLTIP_ENTRY_SLIDE: f64 = 4.0;
 pub(crate) const TOOLTIP_VISIBLE_T: f64 = 0.01;
 pub(crate) const TOOLTIP_RADIUS: f64 = 8.0;
 
-// ── Waveform — ported from AudioWaveform.tsx ──────────────────────
-pub(crate) const MIN_AMPLITUDE: f64 = 0.03;
-pub(crate) const MAX_AMPLITUDE: f64 = 1.3;
-pub(crate) const STROKE_WIDTH: f64 = 1.6;
-
-pub(crate) struct WaveConfig {
-    pub(crate) frequency: f64,
-    pub(crate) multiplier: f64,
-    pub(crate) phase_offset: f64,
-    pub(crate) opacity: f64,
-}
-
-pub(crate) const WAVE_CONFIGS: &[WaveConfig] = &[
-    WaveConfig {
-        frequency: 0.8,
-        multiplier: 1.6,
-        phase_offset: 0.0,
-        opacity: 1.0,
-    },
-    WaveConfig {
-        frequency: 1.0,
-        multiplier: 1.35,
-        phase_offset: 0.85,
-        opacity: 0.78,
-    },
-    WaveConfig {
-        frequency: 1.25,
-        multiplier: 1.05,
-        phase_offset: 1.7,
-        opacity: 0.56,
-    },
-];
+// ── Waveform — the bands and the sampler are shared ───────────────
+pub(crate) use rust_pill_shared::wave::{WaveFrame, WAVE_CONFIGS};
 
 // ── Loading — MUI LinearProgress indeterminate ────────────────────
-pub(crate) const LOADING_BAR_WIDTH_FRAC: f64 = rust_pill_shared::LOADING_BAR_WIDTH_FRAC;
-pub(crate) const LOADING_SPEED: f64 = 0.015;
 
 // ── Assistant panel — matching AssistantModePanel.tsx ──────────────
-// Panel surface dimensions (matching AssistantModePanel.tsx).
-// The panel surface INCLUDES the pill area at the bottom — the pill
-// sits inside the panel, 8 px above the panel bottom edge.
-pub(crate) const PANEL_COMPACT_WIDTH: f64 = 424.0;
-#[allow(dead_code)]
-pub(crate) const PANEL_COMPACT_HEIGHT: f64 = 120.0;
-pub(crate) const PANEL_EXPANDED_WIDTH: f64 = 572.0;
-#[allow(dead_code)]
-pub(crate) const PANEL_EXPANDED_HEIGHT: f64 = 258.0;
-#[allow(dead_code)]
-pub(crate) const PANEL_TYPING_HEIGHT: f64 = 338.0;
-pub(crate) const PANEL_RADIUS: f64 = 24.0;
-pub(crate) const PANEL_BG_ALPHA: f64 = 0.96;
-pub(crate) const PANEL_BORDER_ALPHA: f64 = 0.12;
-pub(crate) const PANEL_INPUT_HEIGHT: f64 = 48.0;
-pub(crate) const PANEL_HEADER_OFFSET_TOP: f64 = 10.0;
-pub(crate) const PANEL_HEADER_OFFSET_LEFT: f64 = 10.0;
-pub(crate) const PANEL_HEADER_OFFSET_RIGHT: f64 = 24.0;
-pub(crate) const PANEL_CONTENT_SIDE_INSET: f64 = 24.0;
-pub(crate) const PANEL_TRANSCRIPT_TOP_OFFSET: f64 = 56.0;
-pub(crate) const HEADER_BUTTON_SIZE: f64 = 28.0;
-pub(crate) const SCROLL_TOP_PAD: f64 = 12.0;
-pub(crate) const SCROLL_BOTTOM_PAD: f64 = 12.0;
-
-// The pill sits inside the panel, this many px above the panel bottom.
-pub(crate) const PILL_BOTTOM_INSET: f64 = 8.0;
-
-// Top/bottom padding around the panel inside the window.
-pub(crate) const PANEL_TOP_MARGIN: f64 = 14.0;
-pub(crate) const PANEL_BOTTOM_MARGIN: f64 = 10.0;
-
-// Keyboard button (to the right of pill in assistant voice mode)
-pub(crate) const KB_BUTTON_SIZE: f64 = 32.0;
-pub(crate) const KB_BUTTON_GAP: f64 = 8.0;
-
-// Cancel button (top-right of pill in dictation mode)
-pub(crate) const CANCEL_BUTTON_SIZE: f64 = 18.0;
-
-// Permission card
-pub(crate) const PERM_CARD_HEIGHT: f64 = 68.0;
-pub(crate) const PERM_BUTTON_WIDTH: f64 = 80.0;
-pub(crate) const PERM_BUTTON_HEIGHT: f64 = 26.0;
-pub(crate) const PERM_BUTTON_GAP: f64 = 6.0;
-
-// Review-before-insert card.
-pub(crate) const REVIEW_TITLE_HEIGHT: f64 = 20.0;
-pub(crate) const REVIEW_LINE_HEIGHT: f64 = 20.0;
-/// Height of the row of review buttons that sits above the input bar. The row
-/// is fixed there rather than in the scrolling text, so it is always reachable.
-pub(crate) const REVIEW_ACTIONS_HEIGHT: f64 = 44.0;
-
-// ── Window sizes for each mode ────────────────────────────────────
-// Height = PANEL_TOP_MARGIN + panel_height + PANEL_BOTTOM_MARGIN
-pub(crate) const WINDOW_W_COMPACT: i32 = 452;
-pub(crate) const WINDOW_H_COMPACT: i32 = 144; // 14 + 120 + 10
-pub(crate) const WINDOW_W_EXPANDED: i32 = 600;
-pub(crate) const WINDOW_H_EXPANDED: i32 = 282; // 14 + 258 + 10
-pub(crate) const WINDOW_W_TYPING: i32 = 600;
-pub(crate) const WINDOW_H_TYPING: i32 = 362; // 14 + 338 + 10
-
-// ── Flash message / toast ────────────────────────────────────────
-pub(crate) const FLASH_RADIUS: f64 = 12.0;
-pub(crate) const FLASH_ACTION_PADDING_H: f64 = 10.0;
-// ── Fireworks ────────────────────────────────────────────────────
-// ── Flame ───────────────────────────────────────────────────────
-// ── Thinking shimmer ──────────────────────────────────────────────
-pub(crate) const SHIMMER_SPEED: f64 = 0.01;
+pub(crate) use rust_pill_shared::panel::{
+    HEADER_BUTTON_SIZE, KB_BUTTON_SIZE, PANEL_BG_ALPHA, PANEL_BORDER_ALPHA, PANEL_BOTTOM_MARGIN,
+    PANEL_COMPACT_WIDTH, PANEL_CONTENT_SIDE_INSET, PANEL_EXPANDED_WIDTH, PANEL_HEADER_OFFSET_LEFT,
+    PANEL_HEADER_OFFSET_RIGHT, PANEL_HEADER_OFFSET_TOP, PANEL_INPUT_HEIGHT, PANEL_RADIUS,
+    PANEL_TOP_MARGIN, PANEL_TRANSCRIPT_TOP_OFFSET, PILL_BOTTOM_INSET, SCROLL_BOTTOM_PAD,
+    SCROLL_TOP_PAD,
+};
 
 // ── Flash blue border ─────────────────────────────────────────────
-pub(crate) const FLASH_BLUE_DURATION: f64 = 0.9;
-pub(crate) const FLASH_BLUE_BORDER_WIDTH: f64 = 3.0;
-pub(crate) const FLASH_BLUE_INSET: f64 = 2.0;
 pub(crate) const FLASH_BLUE_COLOR: (f64, f64, f64) = (0.25, 0.6, 1.0);
 pub(crate) const FLASH_BLUE_GLOW_COLOR: (f64, f64, f64) = (0.45, 0.75, 1.0);
-
-// ── Broadcast transcript ──────────────────────────────────────────
-pub(crate) const TRANSCRIPT_FADE_DELAY: f64 = 3.0;
-pub(crate) const TRANSCRIPT_FADE_SPEED: f64 = 6.0;
-pub(crate) const TRANSCRIPT_RISE_SPEED: f64 = 12.0;
-pub(crate) const TRANSCRIPT_GAP: f64 = 8.0;
-pub(crate) const TRANSCRIPT_HEIGHT: f64 = 28.0;
-pub(crate) const TRANSCRIPT_PADDING_H: f64 = 14.0;
-pub(crate) const TRANSCRIPT_RADIUS: f64 = 10.0;
-pub(crate) const TRANSCRIPT_FONT_SIZE: f64 = 12.0;
-pub(crate) const TRANSCRIPT_MAX_WIDTH: f64 = 440.0;
-
-pub(crate) use rust_pill_shared::{LONG_PRESS_DURATION, LONG_PRESS_MOVE_THRESHOLD};

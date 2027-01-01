@@ -1,0 +1,181 @@
+{
+  "name": "pill-press-timing",
+  "description": "One press on each disc at 60fps, held just long enough to show the tone arriving on the event frame",
+  "screen": {
+    "width": 640,
+    "height": 400
+  },
+  "focus": {
+    "width": 240,
+    "height": 90,
+    "scale": 2
+  },
+  "cursor": true,
+  "fps": 60,
+  "steps": [
+    {
+      "caption": "Idle pill, pointer clear of it",
+      "label": "01-idle",
+      "send": [
+        {
+          "type": "visibility",
+          "visible": true
+        }
+      ],
+      "pointer": [
+        {
+          "action": "move",
+          "x": 80,
+          "y": 80,
+          "after": 120
+        }
+      ],
+      "holdMs": 300,
+      "sampleAt": 0.8
+    },
+    {
+      "caption": "Recording, both discs at rest",
+      "label": "02-recording",
+      "send": [
+        {
+          "type": "style_info",
+          "count": 3,
+          "name": "Professional"
+        },
+        {
+          "type": "phase",
+          "phase": "recording"
+        }
+      ],
+      "pointer": [
+        {
+          "action": "move",
+          "x": 80,
+          "y": 80,
+          "after": 60
+        }
+      ],
+      "levelsMs": 500,
+      "holdMs": 300,
+      "sampleAt": 0.9
+    },
+    {
+      "caption": "Pointer on the pause disc",
+      "label": "03-pause-hover",
+      "pointer": [
+        {
+          "action": "move",
+          "x": 320,
+          "y": 362,
+          "after": 200
+        },
+        {
+          "action": "move",
+          "x": 242,
+          "y": 362,
+          "after": 200
+        }
+      ],
+      "levelsMs": 500,
+      "holdMs": 260,
+      "sampleAt": 0.9
+    },
+    {
+      "caption": "Button down: the tone arrives on the event frame",
+      "label": "04-pause-down",
+      "pointer": [
+        {
+          "action": "down",
+          "after": 120
+        }
+      ],
+      "levelsMs": 400,
+      "holdMs": 300,
+      "sampleAt": 0.9
+    },
+    {
+      "caption": "Button up: the disc returns to hover on that frame",
+      "label": "05-pause-up",
+      "pointer": [
+        {
+          "action": "up",
+          "after": 120
+        }
+      ],
+      "levelsMs": 400,
+      "holdMs": 300,
+      "sampleAt": 0.9
+    },
+    {
+      "caption": "Pointer on the cancel disc",
+      "label": "06-cancel-hover",
+      "pointer": [
+        {
+          "action": "move",
+          "x": 398,
+          "y": 362,
+          "after": 240
+        }
+      ],
+      "levelsMs": 400,
+      "holdMs": 260,
+      "sampleAt": 0.9
+    },
+    {
+      "caption": "Button down on cancel: the pressed tone and the shrink",
+      "label": "07-cancel-down",
+      "pointer": [
+        {
+          "action": "down",
+          "after": 120
+        }
+      ],
+      "levelsMs": 400,
+      "holdMs": 300,
+      "sampleAt": 0.9
+    },
+    {
+      "caption": "Held and slid off: the cancel disc lets go of the press",
+      "label": "08-cancel-slid-off",
+      "pointer": [
+        {
+          "action": "move",
+          "x": 320,
+          "y": 362,
+          "after": 160
+        }
+      ],
+      "levelsMs": 300,
+      "holdMs": 260,
+      "sampleAt": 0.9
+    },
+    {
+      "caption": "Released over the body: no click, no recording change",
+      "label": "09-released-off",
+      "pointer": [
+        {
+          "action": "up",
+          "after": 120
+        }
+      ],
+      "levelsMs": 300,
+      "holdMs": 300,
+      "sampleAt": 0.9
+    },
+    {
+      "caption": "At rest on the body: nothing is held and nothing fired",
+      "label": "10-at-rest",
+      "pointer": [
+        {
+          "action": "move",
+          "x": 320,
+          "y": 362,
+          "after": 300
+        }
+      ],
+      "levelsMs": 400,
+      "holdMs": 500,
+      "sampleAt": 0.9
+    }
+  ]
+}

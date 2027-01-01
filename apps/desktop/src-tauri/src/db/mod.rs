@@ -33,6 +33,10 @@ pub const REMOVE_OPENCLAW_AGENT_MODE_MIGRATION_SQL: &str =
     include_str!("migrations/107_remove_openclaw_agent_mode.sql");
 pub const DROP_OPENCLAW_CREDENTIAL_COLUMNS_MIGRATION_SQL: &str =
     include_str!("migrations/108_drop_openclaw_credential_columns.sql");
+/// The base took 107 and 108 while this branch was open, so the pill column
+/// takes the next free version rather than renumbering an applied migration.
+pub const PILL_BOUNDARY_DEFORMATION_MIGRATION_SQL: &str =
+    include_str!("migrations/109_pill_boundary_deformation.sql");
 pub const VOICE_ACTIVATION_MIGRATION_SQL: &str =
     include_str!("migrations/104_voice_activation.sql");
 
@@ -760,6 +764,7 @@ pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
             kind: tauri_plugin_sql::MigrationKind::Up,
         },
         tauri_plugin_sql::Migration {
+            // The base took 104 for voice activation while this branch was open.
             version: 104,
             description: "voice_activation",
             sql: VOICE_ACTIVATION_MIGRATION_SQL,
@@ -792,6 +797,15 @@ pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
             sql: DROP_OPENCLAW_CREDENTIAL_COLUMNS_MIGRATION_SQL,
             kind: tauri_plugin_sql::MigrationKind::Up,
         },
+        tauri_plugin_sql::Migration {
+            // The base shipped 107 and 108 while this branch was open, so the pill
+            // column takes the next free version rather than renumbering an
+            // applied one.
+            version: 109,
+            description: "add_pill_boundary_deformation",
+            sql: PILL_BOUNDARY_DEFORMATION_MIGRATION_SQL,
+            kind: tauri_plugin_sql::MigrationKind::Up,
+        },
     ]
 }
 
@@ -817,7 +831,22 @@ mod migration_contract_tests {
             .iter()
             .find(|migration| migration.description == "add_api_key_custom_streaming_config")
             .expect("the custom streaming config migration must be registered");
+        let boundary_deformation = registered
+            .iter()
+            .find(|migration| migration.description == "add_pill_boundary_deformation")
+            .expect("the pill boundary deformation migration must be registered");
+        let openclaw_removal = registered
+            .iter()
+            .find(|migration| migration.description == "remove_openclaw_agent_mode")
+            .expect("the openclaw agent mode removal must be registered");
+        let openclaw_columns = registered
+            .iter()
+            .find(|migration| migration.description == "drop_openclaw_credential_columns")
+            .expect("the openclaw credential drop must be registered");
         assert_eq!(recovery_pending.version, 105);
         assert_eq!(custom_config.version, 106);
+        assert_eq!(openclaw_removal.version, 107);
+        assert_eq!(openclaw_columns.version, 108);
+        assert_eq!(boundary_deformation.version, 109);
     }
 }

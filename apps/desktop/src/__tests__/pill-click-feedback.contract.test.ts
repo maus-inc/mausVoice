@@ -21,22 +21,28 @@ const PILL_INPUT_FILES = [
   "packages/rust_gtk_pill/src/input.rs",
 ];
 
+const DISPATCH_FILE = "packages/rust_pill_shared/src/interaction.rs";
+
+const bodyClickArm = () =>
+  extractRustBlock(readRepoSource(DISPATCH_FILE), "ClickAction::Pill => {");
+
 describe("native pill body click feedback", () => {
-  it.each(PILL_INPUT_FILES)("emits no haptic thock in %s", (file) => {
-    const source = readRepoSource(file);
-    const arm = extractRustBlock(source, "ClickAction::Pill => {");
-
-    expect(arm).not.toContain("send_haptic");
+  it("emits no haptic thock for a body click", () => {
+    expect(bodyClickArm()).not.toContain("send_haptic");
   });
 
-  it("still guards a body click while the pill is loading on every platform", () => {
-    for (const file of PILL_INPUT_FILES) {
-      const source = readRepoSource(file);
-      const arm = extractRustBlock(source, "ClickAction::Pill => {");
-
-      expect(arm).toContain("can_emit_interaction_feedback");
-    }
+  it("still guards a body click while the pill is loading", () => {
+    expect(bodyClickArm()).toContain("can_emit_interaction_feedback");
   });
+
+  // One owner, so a backend that grows its own arm again would bypass both
+  // checks above.
+  it.each(PILL_INPUT_FILES)(
+    "no longer dispatches a body click in %s",
+    (file) => {
+      expect(readRepoSource(file)).not.toContain("ClickAction::Pill =>");
+    },
+  );
 });
 
 /**

@@ -28,3 +28,12 @@ export const visuallyHidden: SxProps<Theme> = {
   clipPath: "inset(50%)",
   whiteSpace: "nowrap",
 };
+
+/**
+ * The width and the gap of every focus ring the app draws. One value each, so a
+ * button, a switch and the segmented control cannot drift apart, and so a ring
+ * reads the same on both schemes. `theme.ts` and the segmented control both
+ * read these instead of repeating the literal.
+ */
+export const FOCUS_RING_WIDTH = 2;
+export const FOCUS_RING_OFFSET = 2;

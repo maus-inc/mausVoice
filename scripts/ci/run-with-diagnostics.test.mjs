@@ -36,11 +36,16 @@ function runBlock(workflow, stepName) {
   return body.join("\n");
 }
 
-function execute(block, status, { silent = false, teeStatus } = {}) {
+function execute(
+  block,
+  status,
+  { silent = false, teeStatus, requireDisplay = false } = {},
+) {
   const cwd = mkdtempSync(join(temporary, "workspace "));
   mkdirSync(join(cwd, "scripts/ci"), { recursive: true });
   mkdirSync(join(cwd, "bin"));
   const fixture = `#!/usr/bin/env bash
+${requireDisplay ? '[ "${DISPLAY:-}" = ":ci-fixture" ] || exit 96' : ""}
 ${silent ? "" : 'printf "fixture output: 100%%\\rnext\\n"'}
 exit "${status}"
 `;
@@ -50,6 +55,16 @@ exit "${status}"
   writeFileSync(join(cwd, "scripts/check-bindings.sh"), fixture, {
     mode: 0o755,
   });
+  writeFileSync(
+    join(cwd, "bin/xvfb-run"),
+    `#!/usr/bin/env bash
+[ "$1" = "-a" ] || exit 97
+shift
+export DISPLAY=:ci-fixture
+exec "$@"
+`,
+    { mode: 0o755 },
+  );
   if (teeStatus !== undefined) {
     writeFileSync(
       join(cwd, "bin/tee"),
@@ -79,6 +94,7 @@ exit ${teeStatus}
         GITHUB_WORKSPACE: cwd,
         RUNNER_TEMP: cwd,
         FIXTURE_STATUS: String(status),
+        ...(requireDisplay ? { DISPLAY: "", WAYLAND_DISPLAY: "" } : {}),
       },
     },
   );
@@ -91,6 +107,7 @@ const steps = [
     "Run transcription unit tests",
   ],
   [".github/workflows/lint-desktop.yml", "Lint Rust"],
+  [".github/workflows/lint-desktop.yml", "Test native pill (Linux)"],
   [".github/workflows/test-desktop-unit.yml", "Run Rust unit tests"],
   [
     ".github/workflows/test-package-rust-transcription.yml",
@@ -115,6 +132,24 @@ describe("CI diagnostic command blocks", () => {
       assert.equal(result.status, 17, result.stderr);
       assert.match(result.stdout, /::error::/);
       assert.match(result.stdout, /100%25%0Dnext/);
+    });
+  }
+});
+
+describe("GTK test display", () => {
+  for (const workflow of [
+    ".github/workflows/lint-desktop.yml",
+    "personal-fork-ci/workflows/lint-desktop.yml",
+  ]) {
+    it(`${workflow} starts a display for the actual test command`, () => {
+      const block = runBlock(workflow, "Test native pill (Linux)");
+      assert.match(
+        block,
+        /cargo test --locked --manifest-path packages\/rust_gtk_pill\/Cargo\.toml/,
+      );
+      const result = execute(block, 0, { requireDisplay: true });
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+      assert.match(result.stdout, /fixture output/);
     });
   }
 });

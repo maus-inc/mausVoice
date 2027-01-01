@@ -889,6 +889,64 @@ pub fn display_id_of(areas: &[MonitorRect], footprint_centre: (f64, f64)) -> Opt
 /// that a dropped notification costs a blink rather than a stranded pill.
 pub const LAYOUT_POLL_SECONDS: f64 = 0.5;
 
+/// Bounds parked seam-topology enumerations when native notifications are missed.
+///
+/// This gate does not own the snapshot: a failed read must leave the caller's last
+/// complete topology intact. Attempts, including failed ones, advance the clock so
+/// a persistent native failure cannot run enumeration on every animation frame.
+/// Notifications and changes of the current monitor bypass the interval.
+#[derive(Debug, Clone, Copy)]
+pub struct ParkedTopologyPoll {
+    last_attempt: Option<f64>,
+    last_monitor: Option<MonitorRect>,
+    invalidated: bool,
+}
+
+impl Default for ParkedTopologyPoll {
+    fn default() -> Self {
+        Self {
+            last_attempt: None,
+            last_monitor: None,
+            invalidated: true,
+        }
+    }
+}
+
+impl ParkedTopologyPoll {
+    /// Ask the next parked frame to read the topology, even inside the interval.
+    pub fn invalidate(&mut self) {
+        self.invalidated = true;
+    }
+
+    /// Reserve one attempt. Call before the native read, even when it may fail.
+    pub fn try_begin(&mut self, now: f64, monitor: MonitorRect) -> bool {
+        if !now.is_finite() {
+            return false;
+        }
+        // Treat an unavailable monitor as one stable state rather than letting
+        // NaN inequality trigger an enumeration on every frame.
+        let monitor = (monitor.x.is_finite()
+            && monitor.y.is_finite()
+            && monitor.width.is_finite()
+            && monitor.height.is_finite()
+            && monitor.width > 0.0
+            && monitor.height > 0.0
+            && monitor.right().is_finite()
+            && monitor.bottom().is_finite())
+        .then_some(monitor);
+        let due = self
+            .last_attempt
+            .is_none_or(|then| now < then || now - then >= LAYOUT_POLL_SECONDS);
+        if !self.invalidated && self.last_monitor == monitor && !due {
+            return false;
+        }
+        self.last_attempt = Some(now);
+        self.last_monitor = monitor;
+        self.invalidated = false;
+        true
+    }
+}
+
 /// The result of one poll.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PollOutcome {
@@ -1035,6 +1093,67 @@ fn elapsed_at_least(now: f64, then: f64, threshold: f64) -> bool {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    #[test]
+    fn parked_topology_attempts_are_bounded_but_notices_changes() {
+        let mut gate = ParkedTopologyPoll::default();
+        let left = MonitorRect::without_id(0.0, 0.0, 1000.0, 800.0);
+        let right = MonitorRect::without_id(1000.0, 0.0, 1000.0, 800.0);
+        assert!(gate.try_begin(10.0, left));
+        // A failed read counts too: repeated frames cannot issue native calls.
+        for n in 1..30 {
+            assert!(!gate.try_begin(10.0 + n as f64 / 60.0, left));
+        }
+        assert!(gate.try_begin(10.5, left)); // missed notification fallback
+        assert!(gate.try_begin(10.51, right)); // moved to another monitor
+        assert!(!gate.try_begin(10.52, right));
+        gate.invalidate(); // native display message or completion of held drag
+        assert!(gate.try_begin(10.53, right));
+        assert!(!gate.try_begin(10.54, right));
+        assert!(gate.try_begin(9.0, right)); // clock reset cannot stall forever
+    }
+
+    #[test]
+    fn parked_seam_follows_bounded_fallback_and_immediate_notification() {
+        let current = MonitorRect::without_id(0.0, 0.0, 1000.0, 800.0);
+        let neighbor = MonitorRect::without_id(1000.0, 0.0, 1000.0, 800.0);
+        let mut gate = ParkedTopologyPoll::default();
+        let mut known = Vec::new();
+        let mut reads = 0;
+        let mut sample = |now: f64, topology: &[MonitorRect], notify: bool| {
+            if notify {
+                gate.invalidate();
+            }
+            if gate.try_begin(now, current) {
+                reads += 1;
+                known = topology.to_vec();
+            }
+            let mut neighbors = crate::edge::NeighborBuffer::default();
+            let others = neighbors.refill(current, &known);
+            crate::edge::drag_region(current, current, others, (990.0, 400.0))
+                .edge_mask
+                .right
+        };
+        assert!(!sample(0.0, &[current, neighbor], false));
+        // An unannounced removal may remain stale only until the fallback poll.
+        assert!(!sample(0.2, &[current], false));
+        assert!(sample(0.5, &[current], false));
+        // A notification must not wait another half-second to reopen the seam.
+        assert!(!sample(0.51, &[current, neighbor], true));
+        assert!(!sample(0.52, &[current, neighbor], false));
+        assert_eq!(reads, 3);
+    }
+
+    #[test]
+    fn unavailable_monitor_and_invalid_clock_do_not_defeat_the_gate() {
+        let mut gate = ParkedTopologyPoll::default();
+        let missing = MonitorRect::without_id(f64::NAN, f64::NAN, f64::NAN, f64::NAN);
+        assert!(!gate.try_begin(f64::NAN, missing));
+        assert!(gate.try_begin(0.0, missing));
+        assert!(!gate.try_begin(0.1, missing));
+        assert!(gate.try_begin(0.5, missing));
+        assert!(gate.try_begin(0.51, MonitorRect::without_id(0.0, 0.0, 1000.0, 800.0)));
+    }
+
     /// The two-panel arrangement the seam and drag tests share: a panel with a
     /// shorter neighbour to its right, which is what makes a seam appear at all.
     pub(crate) fn seam_fixture() -> (MonitorRect, MonitorRect, MonitorRect) {

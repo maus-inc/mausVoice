@@ -1,0 +1,211 @@
+{
+  "name": "pill-paused-controls",
+  "description": "Side controls across hover, press, slide-off, release and exit, on the recording pill",
+  "screen": {
+    "width": 640,
+    "height": 400
+  },
+  "focus": {
+    "width": 240,
+    "height": 90,
+    "scale": 3
+  },
+  "cursor": true,
+  "fps": 30,
+  "steps": [
+    {
+      "caption": "Idle pill, pointer away from it",
+      "label": "01-idle",
+      "send": [
+        {
+          "type": "visibility",
+          "visible": true
+        }
+      ],
+      "pointer": [
+        {
+          "action": "move",
+          "x": 80,
+          "y": 80,
+          "after": 120
+        }
+      ],
+      "holdMs": 400,
+      "sampleAt": 0.8
+    },
+    {
+      "caption": "Recording: the pause disc sits left of the pill at rest",
+      "label": "02-recording",
+      "send": [
+        {
+          "type": "style_info",
+          "count": 3,
+          "name": "Professional"
+        },
+        {
+          "type": "phase",
+          "phase": "recording"
+        }
+      ],
+      "pointer": [
+        {
+          "action": "move",
+          "x": 80,
+          "y": 80,
+          "after": 60
+        }
+      ],
+      "levelsMs": 1400,
+      "holdMs": 400,
+      "sampleAt": 0.9
+    },
+    {
+      "caption": "Pointer reaches the pill body and it expands",
+      "label": "03-body-hover",
+      "pointer": [
+        {
+          "action": "move",
+          "x": 320,
+          "y": 362,
+          "after": 320
+        }
+      ],
+      "levelsMs": 900,
+      "holdMs": 150,
+      "sampleAt": 0.85
+    },
+    {
+      "caption": "Pointer over the pause disc: only that disc brightens",
+      "label": "04-pause-hover",
+      "pointer": [
+        {
+          "action": "move",
+          "x": 242,
+          "y": 362,
+          "after": 300
+        }
+      ],
+      "levelsMs": 900,
+      "holdMs": 200,
+      "sampleAt": 0.9
+    },
+    {
+      "caption": "Button down on the pause disc: it darkens and gives way",
+      "label": "05-pause-pressed",
+      "pointer": [
+        {
+          "action": "down",
+          "after": 220
+        }
+      ],
+      "levelsMs": 700,
+      "holdMs": 200,
+      "sampleAt": 0.9
+    },
+    {
+      "caption": "Release: the disc returns to hover and the pill keeps recording",
+      "label": "06-pause-released",
+      "pointer": [
+        {
+          "action": "up",
+          "after": 260
+        }
+      ],
+      "levelsMs": 700,
+      "holdMs": 200,
+      "sampleAt": 0.9
+    },
+    {
+      "caption": "Pointer to the cancel disc: it brightens, the pause disc rests",
+      "label": "07-cancel-hover",
+      "pointer": [
+        {
+          "action": "move",
+          "x": 398,
+          "y": 362,
+          "after": 300
+        }
+      ],
+      "levelsMs": 900,
+      "holdMs": 200,
+      "sampleAt": 0.9
+    },
+    {
+      "caption": "Button down on the cancel disc",
+      "label": "08-cancel-pressed",
+      "pointer": [
+        {
+          "action": "down",
+          "after": 220
+        }
+      ],
+      "levelsMs": 600,
+      "holdMs": 180,
+      "sampleAt": 0.9
+    },
+    {
+      "caption": "Held and slid off the control: no longer a press on it",
+      "label": "09-slid-off",
+      "pointer": [
+        {
+          "action": "move",
+          "x": 320,
+          "y": 362,
+          "after": 320
+        }
+      ],
+      "levelsMs": 600,
+      "holdMs": 180,
+      "sampleAt": 0.9
+    },
+    {
+      "caption": "Held and slid back on: the press returns",
+      "label": "10-slid-back",
+      "pointer": [
+        {
+          "action": "move",
+          "x": 398,
+          "y": 362,
+          "after": 320
+        }
+      ],
+      "levelsMs": 600,
+      "holdMs": 180,
+      "sampleAt": 0.9
+    },
+    {
+      "caption": "Released away from the disc: no click, discs back to rest",
+      "label": "11-released-off",
+      "pointer": [
+        {
+          "action": "move",
+          "x": 320,
+          "y": 362,
+          "after": 300
+        },
+        {
+          "action": "up",
+          "after": 200
+        }
+      ],
+      "levelsMs": 600,
+      "holdMs": 200,
+      "sampleAt": 0.9
+    },
+    {
+      "caption": "Pointer off the pill: both discs fade out",
+      "label": "12-left",
+      "pointer": [
+        {
+          "action": "move",
+          "x": 80,
+          "y": 80,
+          "after": 300
+        }
+      ],
+      "levelsMs": 600,
+      "holdMs": 250,
+      "sampleAt": 0.9
+    }
+  ]
+}

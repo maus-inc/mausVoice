@@ -1,4 +1,5 @@
 import {
+  FoldHorizontal,
   Locate,
   Monitor,
   PanelTop,
@@ -12,10 +13,12 @@ import type {
 } from "@maus-inc/types";
 import { FormattedMessage, useIntl } from "react-intl";
 import type { ChangeEvent } from "react";
+import type { AppState } from "../../../state/app.state";
 import { produceAppState, useAppStore } from "../../../store";
 import {
   setDictationPillVisibility,
   setMenuBarIconHidden,
+  setPillBoundaryDeformation,
   setPillLocateGestureModifier,
   setPillResetMonitorStrategy,
 } from "../../../actions/user.actions";
@@ -25,12 +28,38 @@ import {
   getMyUserPreferences,
 } from "../../../utils/user.utils";
 import { SegmentedControl } from "../../common/SegmentedControl";
+import { PillEdgePicture } from "../PillEdgePicture";
 import { PillLocateModifierSetting } from "../PillLocateModifierSetting";
 import { PillLoadingIndicatorSetting } from "../PillLoadingIndicatorSetting";
 import { PillPlacementSetting } from "../PillPlacementSetting";
 import { SettingGroup, SettingRow, SettingToggleRow } from "../SettingRow";
 import { useSettingsAvailability } from "../settings-availability";
 import { settingGlyphProps } from "../setting-row-chassis";
+
+const PILL_PREFERENCE_DEFAULTS = {
+  pillResetMonitorStrategy: "current",
+  pillLocateGestureModifier: "none",
+  menuBarIconHidden: false,
+  pillBoundaryDeformation: true,
+} as const;
+
+const selectPillPreferences = (state: AppState) => {
+  const preferences = getMyUserPreferences(state);
+  const {
+    pillResetMonitorStrategy,
+    pillLocateGestureModifier,
+    menuBarIconHidden,
+    pillBoundaryDeformation,
+  } = preferences ?? PILL_PREFERENCE_DEFAULTS;
+  return [
+    getEffectivePillVisibility(preferences?.dictationPillVisibility),
+    pillResetMonitorStrategy,
+    pillLocateGestureModifier,
+    menuBarIconHidden,
+    state.local.disablePillRewards,
+    pillBoundaryDeformation,
+  ] as const;
+};
 
 export default function AppearanceSettingsPage() {
   const intl = useIntl();
@@ -41,16 +70,8 @@ export default function AppearanceSettingsPage() {
     pillLocateGestureModifier,
     menuBarIconHidden,
     disablePillRewards,
-  ] = useAppStore((state) => {
-    const preferences = getMyUserPreferences(state);
-    return [
-      getEffectivePillVisibility(preferences?.dictationPillVisibility),
-      preferences?.pillResetMonitorStrategy ?? "current",
-      preferences?.pillLocateGestureModifier ?? "none",
-      preferences?.menuBarIconHidden ?? false,
-      state.local.disablePillRewards,
-    ] as const;
-  });
+    pillBoundaryDeformation,
+  ] = useAppStore(selectPillPreferences);
 
   const handleVisibilityChange = (value: DictationPillVisibility) => {
     logOnRejection(
@@ -80,6 +101,15 @@ export default function AppearanceSettingsPage() {
     );
   };
 
+  const handleTogglePillBoundaryDeformation = (
+    event: ChangeEvent<HTMLInputElement>,
+  ) => {
+    logOnRejection(
+      setPillBoundaryDeformation(event.target.checked),
+      "settings page: setPillBoundaryDeformation",
+    );
+  };
+
   const handleTogglePillRewards = (event: ChangeEvent<HTMLInputElement>) => {
     produceAppState((draft) => {
       draft.local.disablePillRewards = !event.target.checked;
@@ -95,7 +125,9 @@ export default function AppearanceSettingsPage() {
             <FormattedMessage defaultMessage="Dictation pill visibility" />
           }
           description={
-            <FormattedMessage defaultMessage="Persistent keeps the pill on screen, While active shows it only during a recording, and Hidden removes it entirely." />
+            // The three labels carry their own meanings; only the middle one
+            // is ambiguous, so the helper glosses that and stops.
+            <FormattedMessage defaultMessage="While active shows it while dictation runs and while a result is still on screen." />
           }
           icon={<AppWindow {...settingGlyphProps} />}
           control={
@@ -131,10 +163,10 @@ export default function AppearanceSettingsPage() {
           <SettingRow
             settingKey="show_pill_position_with_modifier_double_tap"
             title={
-              <FormattedMessage defaultMessage="Show pill position with modifier double-tap" />
+              <FormattedMessage defaultMessage="Point out the pill with a double-tap" />
             }
             description={
-              <FormattedMessage defaultMessage="Double-tap the chosen key to briefly highlight the current position of the mausVoice pill." />
+              <FormattedMessage defaultMessage="Double-tap the chosen key to make the pill show where it is." />
             }
             icon={<Locate {...settingGlyphProps} />}
             control={
@@ -142,13 +174,18 @@ export default function AppearanceSettingsPage() {
                 value={pillLocateGestureModifier}
                 onChange={handleTogglePillLocateGesture}
                 ariaLabel={intl.formatMessage({
-                  defaultMessage: "Pill position modifier",
+                  // The gesture taps the chosen key twice; it is not held
+                  // alongside the tap. The earlier wording, here and in every
+                  // translation, said "pressed with the double-tap", which
+                  // describes a second key and points at a gesture
+                  // `locate-gesture.utils.ts` refuses: a held key makes the
+                  // press not a lone tap, so following the label breaks it.
+                  defaultMessage: "Key you double-tap",
                 })}
               />
             }
           />
         )}
-        <PillLoadingIndicatorSetting />
         <SettingRow
           settingKey="reset_pill_position"
           title={<FormattedMessage defaultMessage="Reset pill position" />}
@@ -180,6 +217,20 @@ export default function AppearanceSettingsPage() {
             />
           }
         />
+        <PillLoadingIndicatorSetting />
+        <SettingToggleRow
+          settingKey="pill_boundary_deformation"
+          title={<FormattedMessage defaultMessage="Give way at window edges" />}
+          description={
+            <>
+              <FormattedMessage defaultMessage="Turn this off to keep the pill's shape fixed when it meets the edge of a window." />
+              <PillEdgePicture />
+            </>
+          }
+          icon={<FoldHorizontal {...settingGlyphProps} />}
+          checked={pillBoundaryDeformation}
+          onChange={handleTogglePillBoundaryDeformation}
+        />
       </SettingGroup>
 
       <SettingGroup title={<FormattedMessage defaultMessage="Menu bar" />}>
@@ -187,7 +238,7 @@ export default function AppearanceSettingsPage() {
           settingKey="show_menu_bar_icon"
           title={<FormattedMessage defaultMessage="Show menu bar icon" />}
           description={
-            <FormattedMessage defaultMessage="Keeps the mausVoice icon in the menu bar. Leave another way to open the app before hiding it." />
+            <FormattedMessage defaultMessage="Keeps the icon in your menu bar. Leave another way to open the app first." />
           }
           icon={<PanelTop {...settingGlyphProps} />}
           checked={!menuBarIconHidden}

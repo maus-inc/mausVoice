@@ -1,14 +1,17 @@
 import {
+  Activity,
+  Bell,
   ChevronDown,
+  Ear,
   Eye,
+  FileMinus,
   Gauge,
   HardDrive,
-  Mic,
   Play,
+  Radio,
   RefreshCw,
   Square,
   Trash2,
-  Volume2,
 } from "lucide-react";
 import {
   Accordion,
@@ -1643,7 +1646,7 @@ const SavedRecordingsSection = ({
           description={
             <FormattedMessage defaultMessage="The clips are removed from this device. Your phrases and settings stay." />
           }
-          icon={<Trash2 {...settingGlyphProps} />}
+          icon={<FileMinus {...settingGlyphProps} />}
           action={{ label: <FormattedMessage defaultMessage="Delete all" /> }}
           onClick={() => setConfirmClear(true)}
         />
@@ -1821,7 +1824,7 @@ const EnableCard = ({
         description={description}
         checked={enabled}
         disabled={busy || (!canEnable && !enabled)}
-        icon={<Mic {...settingGlyphProps} />}
+        icon={<Radio {...settingGlyphProps} />}
         onChange={(event) => onEnableChange(event.target.checked)}
       />
       <EnableAlerts
@@ -2054,7 +2057,7 @@ const BehaviorSection = ({
           <FormattedMessage defaultMessage="Play a short cue when a phrase is detected." />
         }
         checked={audible}
-        icon={<Volume2 {...settingGlyphProps} />}
+        icon={<Bell {...settingGlyphProps} />}
         onChange={(event) => onAudibleChange(event.target.checked)}
       />
     </Box>
@@ -2103,7 +2106,7 @@ const VoiceActivationSettingRow = ({
       description={
         <FormattedMessage defaultMessage="Say a phrase to start and stop dictating. Detection runs on this device." />
       }
-      icon={<Mic {...settingGlyphProps} />}
+      icon={<Ear {...settingGlyphProps} />}
       control={enabled ? <StatusChip status={status} /> : undefined}
       action={{ label: <FormattedMessage defaultMessage="Configure" /> }}
       onClick={onOpen}
@@ -2147,7 +2150,7 @@ const VoiceActivationStatusCard = ({
           <FormattedMessage defaultMessage="Turn it on below to start and stop dictating with your voice." />
         )
       }
-      icon={<Mic {...settingGlyphProps} />}
+      icon={<Activity {...settingGlyphProps} />}
       control={<StatusChip status={enabled ? status : "Disabled"} />}
     />
   </Box>

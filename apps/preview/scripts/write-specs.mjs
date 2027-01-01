@@ -1150,7 +1150,7 @@ Docs-only (chrome geometry + Tauri wiring). Persist: edit \`TitleBar.tsx\` (+ ca
     `# Native overlay pill — dictation (\`native-pill\`)
 
 - Status: **recreated** — painted by a separate native process (rust_macos_pill, Cairo) outside the webview; direct reuse impossible. Canvas recreation from exact constants.
-- Source of truth: \`packages/rust_macos_pill/src/constants.rs\`, \`draw.rs\`, \`state.rs\`, \`gfx.rs\`, \`packages/rust_pill_shared/src/lib.rs\`, \`${D}/components/root/OverlaySyncSideEffects.ts\` (payload).
+- Source of truth: \`packages/rust_pill_shared/src/{panel,metrics}.rs\`, \`packages/rust_macos_pill/src/constants.rs\`, \`draw.rs\`, \`state.rs\`, \`gfx.rs\`, \`${D}/components/root/OverlaySyncSideEffects.ts\` (payload).
 - Used in: native overlay window. Phases idle/recording/loading/paused; sizes dictation/assistant_compact/expanded/typing. Placement configured by PillPlacementSetting.
 
 ## Purpose
@@ -1177,7 +1177,7 @@ Expanded w/h, radius cap, active bg alpha live (recreated). Everything else patc
     `# Assistant panel — compact · expanded · typing (\`assistant-panel\`)
 
 - Status: **recreated** — same native process as the pill; DOM recreation from exact PANEL_* constants.
-- Source of truth: \`packages/rust_macos_pill/src/constants.rs\` (PANEL_*), \`draw.rs\` panel section.
+- Source of truth: \`packages/rust_pill_shared/src/panel.rs\` (PANEL_*), \`packages/rust_macos_pill/src/draw.rs\` panel section.
 - Used in: native overlay window (assistant_compact/expanded/typing).
 
 ## Purpose

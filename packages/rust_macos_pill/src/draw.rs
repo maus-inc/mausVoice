@@ -1,9 +1,10 @@
-use crate::gfx::{self, Ctx};
+use crate::gfx::{self, trace_contour, Ctx};
 use crate::ipc::{Phase, PillMessage, PillPermission, PillStreaming};
 
 use crate::constants::*;
 use crate::state::{ClickAction, ClickRegion, PillState, RocketPhase};
 use rust_pill_shared::flash_banner::{flash_row_widths, BannerButton, BannerRect};
+use rust_pill_shared::interaction::permission_button;
 use rust_pill_shared::stage_label::{self, LabelMetrics, StageLabel, StageSlot};
 use rust_pill_shared::{DRAG_INFLATE_SCALE, LONG_PRESS_OUTLINE_COLOR};
 
@@ -36,14 +37,26 @@ pub(crate) fn draw_all(ctx: &Ctx, state: &PillState, view_w: f64, view_h: f64) {
         draw_flame(ctx, state, ww, wh);
     }
 
-    paint_pill_attached(ctx, state, ww, wh, |ctx| {
-        draw_pill(ctx, state, ww, wh);
-    });
+    // No transform around the body: it is the one surface that already carries the
+    // crossing scale, because `PillTransform::body_rect` applies
+    // `crossing_x`/`crossing_y` about the laid-out centre itself. Pushing the
+    // crossing transform here as well scaled a seam twice.
+    draw_pill(ctx, state, ww, wh);
 
     if state.flash_blue_active.get() {
-        paint_pill_attached(ctx, state, ww, wh, |ctx| {
-            draw_flash_blue(ctx, state, ww, wh);
-        });
+        let frame = rust_pill_shared::boundary::frame_for(
+            state,
+            pill_position(state, ww, wh),
+            state.expand_t.get(),
+        );
+        if let Some((_, plan)) = frame.filter(|(transform, _)| transform.requires_contour_overlay())
+        {
+            draw_flash_blue(ctx, state, ww, wh, Some(&plan.outline));
+        } else {
+            paint_pill_attached(ctx, state, ww, wh, |ctx| {
+                draw_flash_blue(ctx, state, ww, wh, None);
+            });
+        }
     }
 
     if state.assistant_active.get() {
@@ -73,9 +86,19 @@ pub(crate) fn draw_all(ctx: &Ctx, state: &PillState, view_w: f64, view_h: f64) {
     // pill" and the long-press ring is the only feedback for a hold that arms a
     // drag, which the panel does not disable. GTK draws it the same way.
     if state.ring.alpha() > 0.0 || rust_pill_shared::pulse_is_running(state.ring.arm_pulse()) {
-        paint_pill_attached(ctx, state, ww, wh, |ctx| {
-            draw_long_press_ring(ctx, state, ww, wh);
-        });
+        let frame = rust_pill_shared::boundary::frame_for(
+            state,
+            pill_position(state, ww, wh),
+            state.expand_t.get(),
+        );
+        if let Some((_, plan)) = frame.filter(|(transform, _)| transform.requires_contour_overlay())
+        {
+            draw_long_press_ring(ctx, state, ww, wh, Some(&plan));
+        } else {
+            paint_pill_attached(ctx, state, ww, wh, |ctx| {
+                draw_long_press_ring(ctx, state, ww, wh, None);
+            });
+        }
     }
 
     ctx.restore();
@@ -138,86 +161,131 @@ pub(crate) fn pill_radius(pill_w: f64, pill_h: f64, inflate: f64) -> f64 {
     (pill_w.min(pill_h) * 0.5).min(cap)
 }
 
-/// Share the exact paint-only transform between the body and attached outlines.
-/// Register click regions in unscaled coordinates and preserve overlay order.
+/// Map a legacy rounded overlay to the body box in resting frames.
+/// Deformed and seam-crossing frames use the contour-aware path instead: an
+/// affine map cannot reproduce their actual rounded or dented silhouette.
+/// Never wrap the body or the contour-aware path here, because their geometry
+/// already contains the deformation.
 fn paint_pill_attached(ctx: &Ctx, state: &PillState, ww: f64, wh: f64, paint: impl FnOnce(&Ctx)) {
-    let (dsx, dsy) = state.crossing.borrow().scales();
-    let deformed = dsx != 1.0 || dsy != 1.0;
-    if deformed {
-        let (rx, ry, pill_w, pill_h) = pill_position(state, ww, wh);
-        let (dcx, dcy) = (rx + pill_w / 2.0, ry + pill_h / 2.0);
-        ctx.save();
-        ctx.translate(dcx, dcy);
-        ctx.scale(dsx, dsy);
-        ctx.translate(-dcx, -dcy);
-    }
-
+    let (rx, ry, pill_w, pill_h) = pill_position(state, ww, wh);
+    let Some((_, _, frame)) = rust_pill_shared::boundary::body_paint_for(
+        state,
+        pill_position(state, ww, wh),
+        state.expand_t.get(),
+    ) else {
+        // No frame to follow. The laid-out rectangle is the only honest answer left.
+        paint(ctx);
+        return;
+    };
+    let Some(follow) =
+        rust_pill_shared::boundary::body_follow((rx, ry, pill_w, pill_h), frame.body)
+    else {
+        paint(ctx);
+        return;
+    };
+    ctx.save();
+    ctx.translate(
+        follow.laid_centre.0 + follow.shift.0,
+        follow.laid_centre.1 + follow.shift.1,
+    );
+    ctx.scale(follow.scale.0, follow.scale.1);
+    ctx.translate(-follow.laid_centre.0, -follow.laid_centre.1);
     paint(ctx);
-    if deformed {
-        ctx.restore();
-    }
+    ctx.restore();
 }
+
+rust_pill_shared::impl_body_renderer!(crate::state::PillState, pill_paint_transform);
 
 /// Renders the pill body and its current content (waveform, paused bar,
 /// loading, transcript, controls) and registers the pill's click region.
 fn draw_pill(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
     let expand_t = state.expand_t.get();
-    let (rx, ry, pill_w, pill_h) = pill_position(state, ww, wh);
-
-    let bg_alpha = gfx::lerp(IDLE_BG_ALPHA, ACTIVE_BG_ALPHA, expand_t);
-    let radius = pill_radius(pill_w, pill_h, state.inflate_t.get());
-
-    // Typing (and a transcript under review) replaces the pill body with the
-    // panel and its entry.
-    if state.is_typing() {
+    // The transform, the plan and the four numbers the draws take, in one call. Every
+    // backend opened `draw_pill` by asking for exactly this; the shared version is what
+    // stops one of them laying content out against the body rectangle instead.
+    let Some((transform, plan, paint)) =
+        rust_pill_shared::boundary::body_paint_for(state, pill_position(state, ww, wh), expand_t)
+    else {
         return;
-    }
+    };
+    let (bx, by, bw, bh, fill) = paint.cols();
+    let body_radius = plan.radius;
 
-    gfx::rounded_rect(ctx, rx, ry, pill_w, pill_h, radius);
-    ctx.set_source_rgba(0.0, 0.0, 0.0, bg_alpha);
+    trace_contour(ctx, &plan.outline);
+    ctx.set_source_rgba(fill[0], fill[1], fill[2], fill[3]);
     ctx.fill();
 
+    // ...and clipped to the contour, not only laid out inside the body rect. The box
+    // and the silhouette agree at rest and diverge on a lean, where the sheared outline
+    // bows away from the rectangle and leaves a sliver of interior ink outside the
+    // body. GTK clips to `plan.outline` for this reason; the interior painters below
+    // are the same three the GTK renderer clips.
+    ctx.save();
+    trace_contour(ctx, &plan.outline);
+    ctx.clip();
     match state.phase.get() {
         Phase::Recording | Phase::Paused if expand_t > 0.1 => {
             // Crossfade the live waveform into the paused bar. `pause_t` is
             // spring-driven so a pause/resume settles instead of hard-cutting.
             let pause_t = state.pause_t.get();
+            // The content lives in the dented body, not the laid-out rect: drawing
+            // it into `rx..rx+pill_w` while the body has moved spills the waveform
+            // outside its own outline.
             if pause_t < 0.999 {
-                draw_waveform(ctx, rx, ry, pill_w, pill_h, expand_t, 1.0 - pause_t, state);
+                draw_waveform(ctx, bx, by, bw, bh, expand_t, 1.0 - pause_t, state);
             }
             if pause_t > 0.001 {
-                draw_paused(ctx, rx, ry, pill_w, pill_h, expand_t, pause_t, state);
+                draw_paused(ctx, bx, by, bw, bh, expand_t, pause_t, state);
             }
-            draw_edge_gradient(ctx, rx, ry, pill_w, pill_h, radius, expand_t);
+            draw_edge_gradient(ctx, bx, by, bw, bh, body_radius, expand_t);
         }
         Phase::Loading if expand_t > 0.1 => {
-            draw_loading(ctx, rx, ry, pill_w, pill_h, radius, expand_t, state);
+            draw_loading(ctx, bx, by, bw, bh, body_radius, expand_t, state);
         }
         Phase::Idle if expand_t > 0.5 && (state.hovered.get() || state.assistant_active.get()) => {
-            draw_idle_label(ctx, rx, ry, pill_w, pill_h, expand_t, state);
+            draw_idle_label(ctx, bx, by, bw, bh, expand_t, state);
         }
         _ => {}
     }
+    ctx.restore();
 
-    gfx::rounded_rect(
-        ctx,
-        rx + 0.5,
-        ry + 0.5,
-        pill_w - 1.0,
-        pill_h - 1.0,
-        radius - 0.5,
+    // The outline follows the same silhouette inset by half a pixel, so the border is
+    // an even thickness on a dented pill instead of a rounded rectangle drawn over a
+    // shape that has given way.
+    trace_contour(ctx, &plan.outline.inset(0.5));
+    ctx.set_source_rgba(
+        1.0,
+        1.0,
+        1.0,
+        (BORDER_ALPHA * transform.border_lift()).min(1.0),
     );
-    ctx.set_source_rgba(1.0, 1.0, 1.0, BORDER_ALPHA);
     ctx.set_line_width(1.0);
     ctx.stroke();
 
-    state.click_regions.borrow_mut().push(ClickRegion {
-        x: rx,
-        y: ry,
-        w: pill_w,
-        h: pill_h,
-        action: ClickAction::Pill,
-    });
+    // The ring's stroke width is constant and its alpha carries the depth: a width
+    // that grew with the contact read as a second border appearing, and 1.5px is
+    // half again as heavy as the 1px outline it sits inside.
+    let ring_alpha = transform.contact_ring_alpha();
+    if ring_alpha > 0.0 {
+        let ring = rust_pill_shared::boundary::WINDOW_CONTACT_RING_PX;
+        trace_contour(ctx, &plan.outline.inset(ring / 2.0 + 1.0));
+        ctx.set_source_rgba(1.0, 1.0, 1.0, ring_alpha);
+        ctx.set_line_width(ring);
+        ctx.stroke();
+    }
+
+    // Boundary deformation is paint-only; retain the layout interaction
+    // rectangle, excluding the brief press anticipation dip.
+    let dip = state.press_feedback.dip(state.inflate_t.get());
+    let (body_x, body_y, body_w, body_h) =
+        rust_pill_shared::boundary::undipped_body_rect(pill_position(state, ww, wh), dip);
+    state.click_regions.borrow_mut().push(ClickRegion::rect(
+        body_x,
+        body_y,
+        body_w,
+        body_h,
+        ClickAction::Pill,
+    ));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -233,7 +301,6 @@ fn draw_waveform(
 ) {
     let wave_phase = state.wave_phase.get();
     let level = state.current_level.get();
-    let baseline = ry + pill_h / 2.0;
 
     ctx.save();
     gfx::rounded_rect(
@@ -246,28 +313,23 @@ fn draw_waveform(
     );
     ctx.clip();
 
+    let frame = WaveFrame {
+        rx,
+        ry,
+        pill_w,
+        pill_h,
+        level,
+        fade,
+    };
     for config in WAVE_CONFIGS {
-        let amplitude_factor = (level * config.multiplier).clamp(MIN_AMPLITUDE, MAX_AMPLITUDE);
-        // `fade` flattens the wave towards the baseline as it hands over to
-        // the paused bar, so the two states share the same centre line.
-        let amplitude = (pill_h * 0.75 * amplitude_factor).max(1.0) * fade;
-        let phase = wave_phase + config.phase_offset;
         let alpha = config.opacity * expand_t * fade;
-
         ctx.set_source_rgba(1.0, 1.0, 1.0, alpha);
         ctx.set_line_width(STROKE_WIDTH);
         ctx.set_line_cap_round();
         ctx.set_line_join_round();
 
-        let pad = pill_h * 0.1;
-        let wave_w = pill_w - pad * 2.0;
-        let segments = (wave_w / 2.0).max(72.0) as i32;
-        for i in 0..=segments {
-            let t = i as f64 / segments as f64;
-            let x = rx + pad + wave_w * t;
-            let theta = config.frequency * t * TAU + phase;
-            let y = baseline + amplitude * theta.sin();
-
+        let phase = wave_phase + config.phase_offset;
+        for (i, (x, y)) in frame.points(config, phase).enumerate() {
             if i == 0 {
                 ctx.move_to(x, y);
             } else {
@@ -584,50 +646,21 @@ fn selector_click_regions(
 ) -> [ClickRegion; 2] {
     let (x, y) = tooltip_rendered_origin(pill, width, progress, blend);
     [
-        ClickRegion {
+        ClickRegion::rect(
             x,
             y,
-            w: width / 2.0,
-            h: TOOLTIP_HEIGHT,
-            action: ClickAction::StyleBackward,
-        },
-        ClickRegion {
-            x: x + width / 2.0,
+            width / 2.0,
+            TOOLTIP_HEIGHT,
+            ClickAction::StyleBackward,
+        ),
+        ClickRegion::rect(
+            x + width / 2.0,
             y,
-            w: width / 2.0,
-            h: TOOLTIP_HEIGHT,
-            action: ClickAction::StyleForward,
-        },
+            width / 2.0,
+            TOOLTIP_HEIGHT,
+            ClickAction::StyleForward,
+        ),
     ]
-}
-
-pub(crate) fn refresh_selector_click_regions(state: &PillState) {
-    let mut regions = state.click_regions.borrow_mut();
-    regions.retain(|r| {
-        !matches!(
-            r.action,
-            ClickAction::StyleBackward | ClickAction::StyleForward
-        )
-    });
-    if state.assistant_active.get()
-        || state.panel_open_t.get() > 0.01
-        || state.flash_t.get() >= 0.01
-        || state.tooltip_opacity() < 0.01
-        || state.style_count.get() <= 1
-        || state.style_name.borrow().is_empty()
-        || state.tooltip_width.get() <= 0.0
-    {
-        return;
-    }
-    let pill = pill_position(state, state.draw_width.get(), state.draw_height.get());
-    let targets = selector_click_regions(
-        pill,
-        state.tooltip_width.get(),
-        state.tooltip_t.get(),
-        state.selector_placement.borrow().blend(),
-    );
-    // The selector paints first, underneath the pill and its other controls.
-    regions.splice(0..0, targets);
 }
 
 fn draw_tooltip(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
@@ -804,7 +837,13 @@ fn draw_flash_message(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
 
     for (rect, button) in layout.buttons() {
         let label = rust_pill_shared::flash_banner::button_label(button, action_text, reject_text);
-        let Some(label) = label else {
+        // A button is painted only when it can also be clicked. Its click region needs the
+        // action token, so a label without one would be a control that answers nothing.
+        let has_token = match button {
+            BannerButton::Action => state.flash_action.borrow().is_some(),
+            BannerButton::Reject => state.flash_reject_action.borrow().is_some(),
+        };
+        let Some(label) = label.filter(|_| has_token) else {
             continue;
         };
 
@@ -823,9 +862,15 @@ fn draw_flash_message(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
         // The banner is painted inside the scale transform above, and a click
         // arrives in unscaled window space, so the region has to be the painted
         // rectangle rather than the laid-out one.
+        let token = match button {
+            BannerButton::Action => state.flash_action.borrow().clone(),
+            BannerButton::Reject => state.flash_reject_action.borrow().clone(),
+        };
+        let Some(token) = token else { continue };
+        let generation = state.flash_generation.get();
         let action = match button {
-            BannerButton::Action => ClickAction::FlashAction,
-            BannerButton::Reject => ClickAction::FlashReject,
+            BannerButton::Action => ClickAction::FlashAction { token, generation },
+            BannerButton::Reject => ClickAction::FlashReject { token, generation },
         };
         register_scaled_click(
             state, rect.x, rect.y, rect.w, rect.h, center_x, center_y, scale, action,
@@ -908,18 +953,20 @@ fn register_scaled_click(
 ) {
     let (region_x, region_y, region_w, region_h) =
         rust_pill_shared::scaled_click_rect(x, y, w, h, center_x, center_y, scale);
-    state.click_regions.borrow_mut().push(ClickRegion {
-        x: region_x,
-        y: region_y,
-        w: region_w,
-        h: region_h,
-        action,
-    });
+    state.click_regions.borrow_mut().push(ClickRegion::rect(
+        region_x, region_y, region_w, region_h, action,
+    ));
 }
 
 // ── Flash blue border ────────────────────────────────────────────
 
-fn draw_flash_blue(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
+fn draw_flash_blue(
+    ctx: &Ctx,
+    state: &PillState,
+    ww: f64,
+    wh: f64,
+    outline: Option<&rust_pill_shared::contour::Contour>,
+) {
     let elapsed = state.flash_blue_elapsed.get();
     if elapsed <= 0.0 || elapsed >= FLASH_BLUE_DURATION {
         return;
@@ -927,6 +974,20 @@ fn draw_flash_blue(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
     let t = elapsed / FLASH_BLUE_DURATION;
     let alpha = (t * std::f64::consts::PI).sin().max(0.0);
     if alpha < 0.01 {
+        return;
+    }
+
+    if let Some(outline) = outline {
+        let (gr, gg, gb) = FLASH_BLUE_GLOW_COLOR;
+        trace_contour(ctx, &outline.outset(FLASH_BLUE_INSET + 1.5));
+        ctx.set_source_rgba(gr, gg, gb, 0.35 * alpha);
+        ctx.set_line_width(FLASH_BLUE_BORDER_WIDTH + 2.0);
+        ctx.stroke();
+        let (r, g, b) = FLASH_BLUE_COLOR;
+        trace_contour(ctx, &outline.outset(FLASH_BLUE_INSET));
+        ctx.set_source_rgba(r, g, b, alpha);
+        ctx.set_line_width(FLASH_BLUE_BORDER_WIDTH);
+        ctx.stroke();
         return;
     }
 
@@ -1342,13 +1403,13 @@ fn draw_assistant_panel(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
             alpha,
             ButtonIcon::OpenInNew,
         );
-        state.click_regions.borrow_mut().push(ClickRegion {
-            x: open_x,
-            y: py + PANEL_HEADER_OFFSET_TOP,
-            w: HEADER_BUTTON_SIZE,
-            h: HEADER_BUTTON_SIZE,
-            action: ClickAction::OpenInNew,
-        });
+        state.click_regions.borrow_mut().push(ClickRegion::rect(
+            open_x,
+            py + PANEL_HEADER_OFFSET_TOP,
+            HEADER_BUTTON_SIZE,
+            HEADER_BUTTON_SIZE,
+            ClickAction::OpenInNew,
+        ));
 
         // Review buttons sit between the text and the input bar, outside the
         // scroll area so they cannot be scrolled out of reach.
@@ -1386,13 +1447,15 @@ fn draw_assistant_panel(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
             ctx.draw_symbol("arrow.up.circle.fill", cx, cy, 18.0);
 
             if has_text {
-                state.click_regions.borrow_mut().push(ClickRegion {
-                    x: send_x,
-                    y: send_y,
-                    w: send_btn_size,
-                    h: send_btn_size,
-                    action: ClickAction::SendButton,
-                });
+                state.click_regions.borrow_mut().push(ClickRegion::rect(
+                    send_x,
+                    send_y,
+                    send_btn_size,
+                    send_btn_size,
+                    ClickAction::SendButton {
+                        review: state.pending_review_id(),
+                    },
+                ));
             }
         }
     }
@@ -1406,13 +1469,15 @@ fn draw_assistant_panel(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
         alpha,
         ButtonIcon::Close,
     );
-    state.click_regions.borrow_mut().push(ClickRegion {
-        x: panel_x + PANEL_HEADER_OFFSET_LEFT,
-        y: py + PANEL_HEADER_OFFSET_TOP,
-        w: HEADER_BUTTON_SIZE,
-        h: HEADER_BUTTON_SIZE,
-        action: ClickAction::AssistantClose,
-    });
+    state.click_regions.borrow_mut().push(ClickRegion::rect(
+        panel_x + PANEL_HEADER_OFFSET_LEFT,
+        py + PANEL_HEADER_OFFSET_TOP,
+        HEADER_BUTTON_SIZE,
+        HEADER_BUTTON_SIZE,
+        ClickAction::AssistantClose {
+            review: state.pending_review_id(),
+        },
+    ));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1846,13 +1911,13 @@ fn draw_review_actions(
         );
         ctx.show_text(label);
 
-        state.click_regions.borrow_mut().push(ClickRegion {
-            x: btn_x,
-            y: btn_y,
-            w: btn_w,
-            h: PERM_BUTTON_HEIGHT,
+        state.click_regions.borrow_mut().push(ClickRegion::rect(
+            btn_x,
+            btn_y,
+            btn_w,
+            PERM_BUTTON_HEIGHT,
             action,
-        });
+        ));
 
         btn_x -= PERM_BUTTON_GAP;
     }
@@ -1932,20 +1997,17 @@ fn draw_permission_card(
         );
         ctx.show_text(label);
 
-        let action = match 2 - i {
-            0 => ClickAction::PermissionDeny(perm.id.clone()),
-            1 => ClickAction::PermissionAllow(perm.id.clone()),
-            _ => ClickAction::PermissionAlwaysAllow(perm.id.clone()),
-        };
-        state.click_regions.borrow_mut().push(ClickRegion {
-            x: btn_x,
-            y: btn_y,
-            w: btn_w,
-            h: PERM_BUTTON_HEIGHT,
-            action,
-        });
-
-        btn_x -= PERM_BUTTON_GAP;
+        let (region, next_x) = permission_button(
+            &perm.id,
+            2 - i,
+            btn_x,
+            btn_y,
+            btn_w,
+            PERM_BUTTON_HEIGHT,
+            PERM_BUTTON_GAP,
+        );
+        state.click_regions.borrow_mut().push(region);
+        btn_x = next_x;
     }
 
     y + card_h
@@ -2049,18 +2111,20 @@ fn draw_keyboard_button(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
     ctx.restore();
 
     if kb_t > 0.5 {
-        state.click_regions.borrow_mut().push(ClickRegion {
-            x: btn_x,
-            y: btn_y,
-            w: KB_BUTTON_SIZE,
-            h: KB_BUTTON_SIZE,
-            action: ClickAction::KeyboardButton,
-        });
+        state.click_regions.borrow_mut().push(ClickRegion::rect(
+            btn_x,
+            btn_y,
+            KB_BUTTON_SIZE,
+            KB_BUTTON_SIZE,
+            ClickAction::KeyboardButton,
+        ));
     }
 }
 
-/// Draws the dimmed pause bar that replaces the waveform while paused,
-/// crossfading in with `fade`.
+/// Draws the paused mark: two bars that read as "held".
+///
+/// This used to be the loading line, static and dimmed, which made the paused
+/// state and the transcribing state the same picture at a glance.
 #[allow(clippy::too_many_arguments)]
 fn draw_paused(
     ctx: &Ctx,
@@ -2072,28 +2136,111 @@ fn draw_paused(
     fade: f64,
     state: &PillState,
 ) {
-    ctx.save();
     let radius = pill_radius(pill_w, pill_h, state.inflate_t.get());
+    ctx.save();
     gfx::rounded_rect(ctx, rx, ry, pill_w, pill_h, radius);
     ctx.clip();
 
-    let bar_h = 2.0;
-    let bar_y = ry + (pill_h - bar_h) / 2.0;
-    let pad = pill_h * 0.1;
-    let track_x = rx + pad;
-    let track_w = pill_w - pad * 2.0;
-
-    ctx.set_source_rgba(1.0, 1.0, 1.0, 0.1 * expand_t * fade);
-    ctx.rectangle(track_x, bar_y, track_w, bar_h);
-    ctx.fill();
-
-    let indicator_w = track_w * LOADING_BAR_WIDTH_FRAC;
-    let ind_x = track_x + (track_w - indicator_w) / 2.0;
-    ctx.set_source_rgba(1.0, 1.0, 1.0, 0.45 * expand_t * fade);
-    ctx.rectangle(ind_x, bar_y, indicator_w, bar_h);
-    ctx.fill();
+    let mark = rust_pill_shared::paused::PausedMark::for_capsule(rx, ry, pill_w, pill_h);
+    ctx.set_source_rgba(
+        1.0,
+        1.0,
+        1.0,
+        rust_pill_shared::paused::PAUSED_BAR_ALPHA * expand_t * fade,
+    );
+    for bar in mark.bars {
+        gfx::rounded_rect(ctx, bar.x, bar.y, bar.w, bar.h, mark.radius);
+        ctx.fill();
+    }
 
     ctx.restore();
+}
+
+/// Fill and press scale for a side control, from the live pointer sample.
+fn control_paint(state: &PillState, x: f64, y: f64) -> rust_pill_shared::controls::ControlPaint {
+    rust_pill_shared::controls::control_paint(
+        state.hover_intent.borrow().pointer(),
+        state.content_offset(),
+        x,
+        y,
+        CONTROL_SIZE,
+        rust_pill_shared::controls::ControlInput {
+            button_held: state.button_held.get(),
+            reduced_motion: crate::app::reduced_motion(),
+        },
+    )
+}
+
+/// Which mark sits inside a side control.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ControlMark {
+    Pause,
+    Resume,
+    Cancel,
+}
+
+/// One side control: its disc, its rim and its mark.
+///
+/// Drawn from `rust_pill_shared::controls` with the same calls GTK makes, because
+/// the disc used to be an SF Symbol whose mark was a hole. A hole takes the
+/// desktop's colour, so the pause bars inverted with the wallpaper and a pressed
+/// control on a black desktop lost its mark entirely. A painted white mark on a
+/// dark fill reads the same on every platform and on every desktop.
+fn draw_control(
+    ctx: &Ctx,
+    cx: f64,
+    cy: f64,
+    paint: rust_pill_shared::controls::ControlPaint,
+    t: f64,
+    mark: ControlMark,
+) {
+    let radius = rust_pill_shared::controls::disc_radius(CONTROL_SIZE);
+    let glyph = rust_pill_shared::controls::control_glyph(CONTROL_SIZE);
+
+    ctx.new_sub_path();
+    ctx.arc(cx, cy, radius, 0.0, TAU);
+    ctx.set_source_rgba(paint.alpha, paint.alpha, paint.alpha, t);
+    ctx.fill();
+
+    ctx.new_sub_path();
+    ctx.arc(cx, cy, radius - 0.5, 0.0, TAU);
+    ctx.set_source_rgba(1.0, 1.0, 1.0, paint.border * t);
+    ctx.set_line_width(1.0);
+    ctx.stroke();
+
+    ctx.set_source_rgba(1.0, 1.0, 1.0, t);
+    ctx.set_line_cap_round();
+    match mark {
+        ControlMark::Pause => {
+            let bw = glyph.bar_half_width * 2.0;
+            let bh = glyph.bar_half_height * 2.0;
+            ctx.new_sub_path();
+            ctx.rectangle(cx - glyph.bar_offset - bw / 2.0, cy - bh / 2.0, bw, bh);
+            ctx.rectangle(cx + glyph.bar_offset - bw / 2.0, cy - bh / 2.0, bw, bh);
+            ctx.fill();
+        }
+        ControlMark::Resume => {
+            ctx.set_line_width(glyph.play_stroke);
+            let s = glyph.play_half_height;
+            ctx.new_sub_path();
+            ctx.move_to(cx + glyph.play_back_x, cy - s);
+            ctx.line_to(cx + glyph.play_tip_x, cy);
+            ctx.line_to(cx + glyph.play_back_x, cy + s);
+            ctx.close_path();
+            ctx.stroke();
+        }
+        ControlMark::Cancel => {
+            ctx.set_line_width(glyph.cross_stroke);
+            let s = glyph.cross_arm;
+            ctx.new_sub_path();
+            ctx.move_to(cx - s, cy - s);
+            ctx.line_to(cx + s, cy + s);
+            ctx.stroke();
+            ctx.move_to(cx + s, cy - s);
+            ctx.line_to(cx - s, cy + s);
+            ctx.stroke();
+        }
+    }
 }
 
 fn draw_cancel_button(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
@@ -2108,38 +2255,33 @@ fn draw_cancel_button(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
 
     // Pause / resume on the LEFT side, fully clear of the pill body.
     let (pause_x, pause_y) =
-        rust_pill_shared::controls::pause_origin(pill_x, pill_y, pill_h, CANCEL_BUTTON_SIZE);
-    let pause_cx = pause_x + CANCEL_BUTTON_SIZE / 2.0;
-    let pause_cy = pause_y + CANCEL_BUTTON_SIZE / 2.0;
+        rust_pill_shared::controls::pause_origin(pill_x, pill_y, pill_h, CONTROL_SIZE);
+    let pause_cx = pause_x + CONTROL_SIZE / 2.0;
+    let pause_cy = pause_y + CONTROL_SIZE / 2.0;
+    let pause_paint = control_paint(state, pause_x, pause_y);
+    let pause_mark = if phase == Phase::Paused {
+        ControlMark::Resume
+    } else {
+        ControlMark::Pause
+    };
     ctx.save();
     ctx.translate(pause_cx, pause_cy);
-    ctx.scale(scale, scale);
+    ctx.scale(scale * pause_paint.scale, scale * pause_paint.scale);
     ctx.translate(-pause_cx, -pause_cy);
-    ctx.set_source_rgba(0.52, 0.52, 0.52, t);
-    let pause_symbol = if phase == Phase::Paused {
-        "play.circle.fill"
-    } else {
-        "pause.circle.fill"
-    };
-    ctx.draw_symbol(pause_symbol, pause_cx, pause_cy, CANCEL_BUTTON_SIZE - 2.0);
+    draw_control(ctx, pause_cx, pause_cy, pause_paint, t, pause_mark);
     ctx.restore();
 
     // Cancel on the RIGHT side, fully clear of the pill body.
-    let (btn_x, btn_y) = rust_pill_shared::controls::cancel_origin(
-        pill_x,
-        pill_y,
-        pill_w,
-        pill_h,
-        CANCEL_BUTTON_SIZE,
-    );
-    let cx = btn_x + CANCEL_BUTTON_SIZE / 2.0;
-    let cy = btn_y + CANCEL_BUTTON_SIZE / 2.0;
+    let (btn_x, btn_y) =
+        rust_pill_shared::controls::cancel_origin(pill_x, pill_y, pill_w, pill_h, CONTROL_SIZE);
+    let cx = btn_x + CONTROL_SIZE / 2.0;
+    let cy = btn_y + CONTROL_SIZE / 2.0;
+    let cancel_paint = control_paint(state, btn_x, btn_y);
     ctx.save();
     ctx.translate(cx, cy);
-    ctx.scale(scale, scale);
+    ctx.scale(scale * cancel_paint.scale, scale * cancel_paint.scale);
     ctx.translate(-cx, -cy);
-    ctx.set_source_rgba(0.46, 0.46, 0.46, t);
-    ctx.draw_symbol("xmark.circle.fill", cx, cy, CANCEL_BUTTON_SIZE - 2.0);
+    draw_control(ctx, cx, cy, cancel_paint, t, ControlMark::Cancel);
     ctx.restore();
 
     if t > 0.5 {
@@ -2148,20 +2290,20 @@ fn draw_cancel_button(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
         } else {
             ClickAction::PauseDictation
         };
-        state.click_regions.borrow_mut().push(ClickRegion {
-            x: pause_x,
-            y: pause_y,
-            w: CANCEL_BUTTON_SIZE,
-            h: CANCEL_BUTTON_SIZE,
-            action: pause_action,
-        });
-        state.click_regions.borrow_mut().push(ClickRegion {
-            x: btn_x,
-            y: btn_y,
-            w: CANCEL_BUTTON_SIZE,
-            h: CANCEL_BUTTON_SIZE,
-            action: ClickAction::CancelDictation,
-        });
+        state.click_regions.borrow_mut().push(ClickRegion::rect(
+            pause_x,
+            pause_y,
+            CONTROL_SIZE,
+            CONTROL_SIZE,
+            pause_action,
+        ));
+        state.click_regions.borrow_mut().push(ClickRegion::rect(
+            btn_x,
+            btn_y,
+            CONTROL_SIZE,
+            CONTROL_SIZE,
+            ClickAction::CancelDictation,
+        ));
     }
 }
 
@@ -2216,17 +2358,30 @@ struct CgRing<'a>(&'a Ctx);
 
 rust_pill_shared::impl_cairo_ring_painter!(CgRing<'_>, TAU, |ctx| ctx.set_line_cap_round());
 
-fn draw_long_press_ring(ctx: &Ctx, state: &PillState, ww: f64, wh: f64) {
+fn draw_long_press_ring(
+    ctx: &Ctx,
+    state: &PillState,
+    ww: f64,
+    wh: f64,
+    body: Option<&rust_pill_shared::boundary::BodyPlan>,
+) {
     let (x, y, w, h) = pill_position(state, ww, wh);
+    let pill = rust_pill_shared::PillRect::new(x, y, w, h);
     ctx.save();
     ctx.set_line_cap_round();
     ctx.set_line_join_round();
-    rust_pill_shared::paint_ring_frame(
-        &mut CgRing(ctx),
-        state,
-        rust_pill_shared::PillRect::new(x, y, w, h),
-        LONG_PRESS_OUTLINE_COLOR,
-    );
+    let mut painter = CgRing(ctx);
+    if let Some(body) = body {
+        rust_pill_shared::paint_ring_frame_on_body(
+            &mut painter,
+            state,
+            pill,
+            body,
+            LONG_PRESS_OUTLINE_COLOR,
+        );
+    } else {
+        rust_pill_shared::paint_ring_frame(&mut painter, state, pill, LONG_PRESS_OUTLINE_COLOR);
+    }
     ctx.restore();
 }
 

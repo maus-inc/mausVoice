@@ -11,6 +11,7 @@ declare module "@mui/material/styles" {
 }
 
 import { stopComposingEscape } from "./components/common/ime-keyboard";
+import { FOCUS_RING_OFFSET, FOCUS_RING_WIDTH } from "./styles/a11y";
 import type { StorageManager } from "@mui/system/cssVars";
 import { withLocalDataWriteSync } from "./utils/local-data-write-gate";
 import {
@@ -473,8 +474,8 @@ export const theme = createTheme({
           },
         },
         ":focus-visible": {
-          outline: "2px solid var(--app-focus-ring)",
-          outlineOffset: 2,
+          outline: `${FOCUS_RING_WIDTH}px solid var(--app-focus-ring)`,
+          outlineOffset: FOCUS_RING_OFFSET,
         },
         "#root": {
           height: "100%",
@@ -593,6 +594,17 @@ export const theme = createTheme({
           },
           "& .MuiSwitch-switchBase": {
             transition: `transform 160ms ${theme.transitions.easing.easeOut}`,
+          },
+          // The input is transparent, so without this a switch reached by Tab
+          // shows nothing at all. The ring goes on the track, which is the
+          // shape a person reads as the control, at the same 2px and the same
+          // chrome accent as every other focusable surface: a ring in
+          // `text.primary` was the one place the app drew a focus outline in
+          // something other than the accent, so a switch looked like a
+          // different kind of control from the row beside it.
+          "& .MuiSwitch-switchBase.Mui-focusVisible + .MuiSwitch-track": {
+            outline: `${FOCUS_RING_WIDTH}px solid var(--app-focus-ring)`,
+            outlineOffset: FOCUS_RING_OFFSET,
           },
           // A switch can be inert without being `disabled`. The settings use
           // `aria-disabled` where the control has to stay reachable -- a native

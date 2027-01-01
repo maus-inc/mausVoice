@@ -21,6 +21,8 @@ abstract class BaseNativeRepo extends BaseRepo {
   abstract microphoneReadinessReport(): Promise<string>;
   /** The stage timing of the most recent capture start, oldest first. */
   abstract captureStartupTiming(): Promise<CaptureStartupStage[]>;
+  /** Whether the native pill deforms against the window edges it meets. */
+  abstract setPillBoundaryDeformation(enabled: boolean): Promise<void>;
 }
 
 export class LocalNativeRepo extends BaseNativeRepo {
@@ -59,6 +61,11 @@ export class LocalNativeRepo extends BaseNativeRepo {
 
   async captureStartupTiming(): Promise<CaptureStartupStage[]> {
     return commands.captureStartupTiming();
+  }
+
+  async setPillBoundaryDeformation(enabled: boolean): Promise<void> {
+    const result = await commands.setPillBoundaryDeformation(enabled);
+    if (result.status === "error") throw new Error(result.error);
   }
 }
 
