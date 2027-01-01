@@ -10,8 +10,10 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 from time import monotonic, sleep
 
-from Xlib import X, display
-from Xlib.ext import shape, xtest
+# python-xlib is an operator prerequisite named in the module
+# docstring, so an analyzer image without it cannot resolve these.
+from Xlib import X, display  # pylint: disable=import-error
+from Xlib.ext import shape, xtest  # pylint: disable=import-error
 
 
 def run(binary, saved_position=True, reserved_left=0, reserved_right=0,

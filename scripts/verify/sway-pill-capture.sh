@@ -30,7 +30,9 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-[ -n "$BINARY" ] && [ -n "$OUT" ] || { echo "--binary and --out are required" >&2; exit 2; }
+if [ -z "$BINARY" ] || [ -z "$OUT" ]; then
+  echo "--binary and --out are required" >&2; exit 2
+fi
 [ -x "$BINARY" ] || { echo "not executable: $BINARY" >&2; exit 2; }
 
 for tool in sway grim ffmpeg gifsicle xdotool; do
@@ -74,10 +76,22 @@ WLR_BACKENDS=headless WLR_HEADLESS_OUTPUTS=2 WLR_LIBINPUT_NO_DEVICES=1 \
 sleep 5
 
 export WAYLAND_DISPLAY
-WAYLAND_DISPLAY=$(ls "$XDG_RUNTIME_DIR" | grep -m1 '^wayland-') || {
-  echo "sway did not create a wayland socket, see $OUT/sway.log" >&2; exit 1; }
+WAYLAND_DISPLAY=""
+for socket in "$XDG_RUNTIME_DIR"/wayland-*; do
+  [ -e "$socket" ] || continue
+  WAYLAND_DISPLAY=${socket##*/}
+  break
+done
+if [ -z "$WAYLAND_DISPLAY" ]; then
+  echo "sway did not create a wayland socket, see $OUT/sway.log" >&2; exit 1
+fi
 export SWAYSOCK
-SWAYSOCK=$(ls "$XDG_RUNTIME_DIR"/sway-ipc.* 2>/dev/null | head -1)
+SWAYSOCK=""
+for socket in "$XDG_RUNTIME_DIR"/sway-ipc.*; do
+  [ -e "$socket" ] || continue
+  SWAYSOCK=$socket
+  break
+done
 
 rm -f "$OUT/in.fifo"; mkfifo "$OUT/in.fifo"
 if [ "$MODE" = "pointer" ]; then
@@ -148,11 +162,19 @@ case "$MODE" in
   *) echo "unknown mode: $MODE" >&2; exit 2 ;;
 esac
 
+# `--seconds` is the shortest clip worth encoding, so the timeline above runs
+# first and the capture keeps going until that much has been recorded.
+while [ "$SECONDS" -lt "$SECONDS_TO_RECORD" ]; do sleep 0.2; done
+
 touch "$OUT/stop"
 wait "$GRAB" 2>/dev/null; wait "$LEVELS" 2>/dev/null
 exec 3>&-
 
-FRAMES=$(ls "$OUT/frames" | wc -l)
+FRAMES=0
+for frame in "$OUT"/frames/*.png; do
+  [ -e "$frame" ] || continue
+  FRAMES=$((FRAMES + 1))
+done
 [ "$FRAMES" -gt 1 ] || { echo "captured $FRAMES frames, nothing to encode" >&2; exit 1; }
 
 FPS=$(awk 'NR==1{first=$2} END{printf "%.2f", (NR-1) / ((($2-first)/1000))}' "$OUT/times.txt")

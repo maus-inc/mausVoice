@@ -10,9 +10,11 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 from time import monotonic, sleep
 
-from Xlib import X, XK, display
-from Xlib.ext import damage, shape, xtest
-from Xlib.protocol import event as xevent
+# python-xlib is an operator prerequisite named in the module
+# docstring, so an analyzer image without it cannot resolve these.
+from Xlib import X, XK, display  # pylint: disable=import-error
+from Xlib.ext import damage, shape, xtest  # pylint: disable=import-error
+from Xlib.protocol import event as xevent  # pylint: disable=import-error
 
 
 def stdout_events(pill):
