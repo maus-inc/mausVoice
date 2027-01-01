@@ -14,7 +14,7 @@ export const ROW_MARK_SIZE = 28;
  * The board leaves 15 px between the mark and the name, 6 more than the grid
  * gap, so the mark's track carries the difference.
  */
-export const MARK_TRACK_WIDTH = ROW_MARK_SIZE + 6;
+const MARK_TRACK_WIDTH = ROW_MARK_SIZE + 6;
 export const ROW_COLUMN_GAP = "9px";
 export const ROW_PADDING_LEFT = "14px";
 export const ROW_PADDING_RIGHT = "15px";
@@ -27,7 +27,7 @@ export const ROW_PADDING_RIGHT = "15px";
  */
 export const SCALE_COLUMN_WIDTH = 96;
 export const SCALE_GAP = 12;
-export const COMPARISON_COLUMN_WIDTH = SCALE_COLUMN_WIDTH * 2 + SCALE_GAP;
+const COMPARISON_COLUMN_WIDTH = SCALE_COLUMN_WIDTH * 2 + SCALE_GAP;
 
 export const SIZE_SLOT_WIDTH = 85;
 export const STATE_SLOT_WIDTH = 140;
@@ -36,10 +36,10 @@ export const CONTROLS_GAP = 9;
 export const ACTION_PILL_MIN_WIDTH = 75;
 export const ACTION_SLOT_WIDTH = ACTION_PILL_MIN_WIDTH;
 /** The state or size slot, its gap and the action, so one right edge runs down the list. */
-export const CONTROLS_COLUMN_WIDTH =
+const CONTROLS_COLUMN_WIDTH =
   SIZE_SLOT_WIDTH + CONTROLS_GAP + ACTION_SLOT_WIDTH;
 /** The same column with room to spare, so a longer state word is not cut. */
-export const CONTROLS_COLUMN_TRACK = `minmax(${CONTROLS_COLUMN_WIDTH}px, auto)`;
+const CONTROLS_COLUMN_TRACK = `minmax(${CONTROLS_COLUMN_WIDTH}px, auto)`;
 
 /** The row and the header collapse the comparison columns below this width. */
 export const COMPARISON_BREAKPOINT = "@container (min-width: 660px)";
