@@ -79,9 +79,9 @@ const createWavePath = (
   let path = `M 0 ${baseline + amplitude * Math.sin(phase)}`;
 
   for (let index = 1; index <= segments; index += 1) {
-    const t = index / segments;
-    const x = width * t;
-    const theta = frequency * t * TAU + phase;
+    const progress = index / segments;
+    const x = width * progress;
+    const theta = frequency * progress * TAU + phase;
     const y = baseline + amplitude * Math.sin(theta);
     path += ` L ${x} ${y}`;
   }
