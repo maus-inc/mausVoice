@@ -1997,7 +1997,10 @@ pub(crate) fn reduced_motion() -> bool {
 /// event, or the session can lock mid-gesture. Without this backstop a lost
 /// release would pin hover open until the next click.
 fn release_pointer_if_button_up(state: &PillState, window: id) {
-    if !state.pointer_down.get() {
+    // The raw latch, not `pointer_down`: `mouse_down` sets that only inside its
+    // body branch, so a press on Pause or Cancel would never be checked here and
+    // its disc would stay painted as held after a release that was lost.
+    if !state.button_held.get() {
         return;
     }
     // Bit 0 is the primary button; NSEvent reports the physical state, so this
@@ -2006,6 +2009,7 @@ fn release_pointer_if_button_up(state: &PillState, window: id) {
     if buttons & 1 != 0 {
         return;
     }
+    state.button_held.set(false);
     let now = drag_now();
     end_drag(state, window, now);
     // Nothing has named the cursor since the press, and the release that would

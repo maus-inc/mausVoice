@@ -942,7 +942,9 @@ fn wire_entry_and_keys(wiring: Wiring) {
 /// here. The frame tick runs the same check against the pointer device, which
 /// covers a missed release with no subsequent motion.
 fn clear_pin_if_released(state: &Rc<PillState>, window: &gtk::Window, mask: gdk::ModifierType) {
-    if state.pointer_down.get() && !mask.contains(gdk::ModifierType::BUTTON1_MASK) {
+    // The raw latch, not `pointer_down`: a press on a side control never sets that,
+    // so a guard on it would leave the control painted as held after a lost release.
+    if state.button_held.get() && !mask.contains(gdk::ModifierType::BUTTON1_MASK) {
         clear_pointer_pin(state, window);
     }
 }
@@ -1077,6 +1079,7 @@ fn record_drag_sample_if_dragging(state: &Rc<PillState>, mx: f64, my: f64) {
 /// latches were already cleared there, for every press, so this sets only the state
 /// that a body press owns. Split out so the body-press state is a function of its own.
 fn arm_body_press(state: &PillState, x: f64, y: f64) {
+    state.button_held.set(true);
     state.pointer_down.set(true);
     state.long_press_active.set(true);
     state.long_press_elapsed.set(0.0);
@@ -2209,7 +2212,6 @@ fn snapshot_release_gesture(state: &PillState) -> ReleaseGesture {
 fn clear_pointer_pin(state: &PillState, window: &gtk::Window) {
     // Every release path runs through here, including the missed-release
     // backstop, so the controls drop their pressed state with the gesture.
-    state.button_held.set(false);
     // Snapshot the gesture before anything clears it. The backstop can reach this
     // between the X server handling the release and GDK dispatching it, so the
     // latch has to be read here, at the top, and not after the reset block below
@@ -2239,6 +2241,10 @@ fn clear_pointer_pin(state: &PillState, window: &gtk::Window) {
 
 /// Capture the live gesture before the backend can flush or clear it.
 fn finish_pointer_gesture(state: &PillState, flush_drag: impl FnOnce()) {
+    // The latch belongs to the gesture, so it drops with the rest of it. Left to the
+    // window-owning wrapper instead, a control press would keep its pressed paint
+    // after a release no event delivered.
+    state.button_held.set(false);
     let gesture = snapshot_release_gesture(state);
     if gesture.was_dragging {
         flush_drag();
@@ -3193,7 +3199,9 @@ fn tick_hover_frame(state: &PillState) {
 /// means a stationary missed release still self-heals; relying on the motion
 /// handler alone would leave the pill pinned open until the pointer moved.
 fn release_pointer_if_button_up(window: &gtk::Window, state: &PillState) {
-    if !state.pointer_down.get() {
+    // Same reason as `clear_pin_if_released`: the raw latch is what says a button
+    // is down, and a side-control press has no body latch to be checked against.
+    if !state.button_held.get() {
         return;
     }
     let Some(gdk_window) = window.window() else {
@@ -5514,6 +5522,7 @@ mod painted_deformation_tests {
                 if body {
                     arm_body_press(&state, start.0, start.1);
                 } else {
+                    state.button_held.set(true);
                     state.pointer_down.set(true);
                     state.long_press_start_x.set(start.0);
                     state.long_press_start_y.set(start.1);
@@ -5742,6 +5751,41 @@ mod painted_deformation_tests {
             (10.0, 10.0),
             (200.0, 200.0)
         ));
+    }
+
+    /// A control press has no body latch, so both missed-release backstops answer the
+    /// raw one. Without this the disc stays painted as held until the next press.
+    #[test]
+    fn a_lost_release_on_a_side_control_drops_its_pressed_state() {
+        with_gtk(|| {
+            let state = initial_state(Backend::X11, None);
+            state.phase.set(Phase::Recording);
+            state.button_held.set(true);
+            assert!(!state.pointer_down.get());
+            finish_pointer_gesture(&state, || {});
+            assert!(!state.button_held.get());
+            assert!(
+                !state.release_began_on_body.get(),
+                "a control press must not become a body click"
+            );
+        });
+    }
+
+    /// The motion backstop answers the raw latch too, so a control press whose
+    /// release a broken grab swallowed is cleared by the next motion.
+    #[test]
+    fn a_control_press_with_a_lost_release_is_cleared_by_the_motion_path() {
+        with_gtk(|| {
+            let window = gtk::Window::new(gtk::WindowType::Toplevel);
+            window.realize();
+            assert!(window.window().is_some(), "fixture must own a GDK window");
+            let state = initial_state(Backend::X11, None);
+            state.phase.set(Phase::Recording);
+            state.button_held.set(true);
+            assert!(!state.pointer_down.get());
+            clear_pin_if_released(&state, &window, gdk::ModifierType::empty());
+            assert!(!state.button_held.get());
+        });
     }
 
     /// The queued release reads the snapshot rather than the cleared live flags.
