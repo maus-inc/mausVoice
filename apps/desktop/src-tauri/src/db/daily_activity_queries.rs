@@ -274,6 +274,12 @@ async fn backfill_missing_transcriptions(
                 continue;
             }
             let word_count = count_words(&transcript)?;
+            // A row with no words yet is not metered. Recording a zero-word event
+            // would mark it counted, and a transcript filled in later would never
+            // reach the ledger, because the backfill skips rows that have an event.
+            if word_count == 0 {
+                continue;
+            }
 
             // Another process may have recorded the live event after the page
             // query. The primary key decides which writer owns the aggregate.
@@ -882,6 +888,38 @@ mod tests {
         .await
         .expect("count backfill events");
         assert_eq!(event_count, 1);
+    }
+
+    #[tokio::test]
+    async fn an_empty_transcript_is_metered_once_it_has_words() {
+        let pool = migrated_pool().await;
+        seed_user(&pool, Some("2026-01"), 0, 0).await;
+        let timestamp = january_local_noon(2);
+        insert_transcription(&pool, "empty", "", timestamp, None).await;
+
+        let activity = fetch_daily_activity(pool.clone(), "2026-01-02", "2026-01-02")
+            .await
+            .expect("backfill an empty row");
+        assert!(activity.is_empty());
+        let events: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM daily_word_activity_events")
+            .fetch_one(&pool)
+            .await
+            .expect("count events");
+        assert_eq!(events, 0);
+
+        // A retranscription fills the row later. The words reach the ledger on
+        // the next backfill instead of being locked out by a zero-word event.
+        sqlx::query("UPDATE transcriptions SET transcript = ?1 WHERE id = 'empty'")
+            .bind("hello there")
+            .execute(&pool)
+            .await
+            .expect("fill the transcript");
+
+        let activity = fetch_daily_activity(pool.clone(), "2026-01-02", "2026-01-02")
+            .await
+            .expect("backfill a filled row");
+        assert_eq!(activity.len(), 1);
+        assert_eq!(activity[0].word_count, 2);
     }
 
     #[tokio::test]
