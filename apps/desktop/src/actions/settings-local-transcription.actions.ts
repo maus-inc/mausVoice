@@ -110,6 +110,16 @@ let modelStatusRefreshGeneration = 0;
 const activeDownloadAttempts = new Map<LocalWhisperModel, symbol>();
 
 /**
+ * The newest attempt started for each model.
+ *
+ * A cancel takes ownership away, so `activeDownloadAttempts` cannot say which
+ * attempt is the current one while a cancel is open. A settle that lands after
+ * a newer attempt started must not park its outcome, because the park slot is
+ * what the newer attempt's refused cancel consumes.
+ */
+const latestDownloadAttempt = new Map<LocalWhisperModel, symbol>();
+
+/**
  * The sentences this file shows the user. They are defined once here because a
  * failure message is stored on the download snapshot and read back by the row's
  * details panel, so it has to be resolved in the user's locale at the point the
@@ -483,12 +493,18 @@ export const downloadLocalTranscriptionModel = async (
   const preferGpu = getPreferGpu(state);
   const attempt = Symbol(model);
   activeDownloadAttempts.set(model, attempt);
+  latestDownloadAttempt.set(model, attempt);
   settledWhileCancelling.delete(model);
   const ownsAttempt = (): boolean =>
     activeDownloadAttempts.get(model) === attempt;
   // A cancel ended this attempt's ownership, so its outcome waits for the
   // cancel to decide whether to apply it.
   const parkSettled = (settled: SettledTransfer): void => {
+    // An older attempt settling late must not displace the outcome a newer
+    // cancel is waiting to consume, so only the newest attempt may park.
+    if (latestDownloadAttempt.get(model) !== attempt) {
+      return;
+    }
     settledWhileCancelling.set(model, { attempt, settled });
   };
 

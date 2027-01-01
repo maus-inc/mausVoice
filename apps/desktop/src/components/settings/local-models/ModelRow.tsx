@@ -57,6 +57,7 @@ const ACTION_HEIGHT = 30;
  * x on every row.
  */
 const SIZE_SLOT_WIDTH = 85;
+const STATE_SLOT_WIDTH = 140;
 const CONTROLS_GAP = 9;
 /** A pill's floor, and the width a row reserves while it has no action. */
 const ACTION_PILL_MIN_WIDTH = 75;
@@ -836,16 +837,15 @@ const ModelRowControls = ({
           justifyContent: "flex-end",
           width: "auto",
           minWidth: SIZE_SLOT_WIDTH,
-          // No ceiling: a translation longer than the English word widens the
-          // slot and the name column absorbs it. The ellipsis stays as the
-          // last resort for a row too narrow to hold the word at all.
-          maxWidth: "100%",
+          // The board's slot width, held. A translation longer than the
+          // English word wraps inside it instead of being cut, so the column
+          // keeps its x and no locale loses the end of its state word.
+          maxWidth: STATE_SLOT_WIDTH,
           flexShrink: 0,
           color: "text.primary",
-          whiteSpace: "nowrap",
+          textAlign: "right",
           fontVariantNumeric: "tabular-nums",
-          overflow: "hidden",
-          textOverflow: "ellipsis",
+          overflowWrap: "anywhere",
         }}
       >
         <Typography
@@ -1004,7 +1004,11 @@ export const ModelRow = ({
   const [failureOpen, setFailureOpen] = useState(false);
   const failure = failureDetail(presentation);
   const { emphasised, busy } = rowFlags(presentation);
-  const announcement = useRowAnnouncement(presentation, intl);
+  const announcement = useRowAnnouncement(
+    presentation,
+    intl.formatMessage(entry.name),
+    intl,
+  );
   const actionContext: ActionContext = {
     entry,
     presentation,

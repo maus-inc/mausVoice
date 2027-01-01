@@ -21,7 +21,11 @@ ensureUiHarness();
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
 const Probe = ({ presentation }: { presentation: LocalModelPresentation }) =>
-  createElement("span", null, useRowAnnouncement(presentation, useIntl()));
+  createElement(
+    "span",
+    null,
+    useRowAnnouncement(presentation, "NVIDIA Parakeet", useIntl()),
+  );
 
 describe("useRowAnnouncement", () => {
   let container: HTMLDivElement;
@@ -52,14 +56,22 @@ describe("useRowAnnouncement", () => {
   };
 
   it("says a delete finished once the model is gone", async () => {
-    expect(await show({ kind: "deleting" })).toBe("Deleting...");
-    expect(await show({ kind: "not-installed" })).toBe("Deleted");
+    expect(await show({ kind: "deleting" })).toBe(
+      "NVIDIA Parakeet, Deleting...",
+    );
+    expect(await show({ kind: "not-installed" })).toBe(
+      "NVIDIA Parakeet, Deleted",
+    );
   });
 
   it("keeps the delete word until a failed status read is retried", async () => {
-    expect(await show({ kind: "deleting" })).toBe("Deleting...");
-    expect(await show({ kind: "unknown" })).toBe("Checking");
-    expect(await show({ kind: "not-installed" })).toBe("Deleted");
+    expect(await show({ kind: "deleting" })).toBe(
+      "NVIDIA Parakeet, Deleting...",
+    );
+    expect(await show({ kind: "unknown" })).toBe("NVIDIA Parakeet, Checking");
+    expect(await show({ kind: "not-installed" })).toBe(
+      "NVIDIA Parakeet, Deleted",
+    );
   });
 
   it("stays silent when a transfer leaves the row without a delete", async () => {

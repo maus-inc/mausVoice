@@ -116,6 +116,12 @@ describe("getRecommendedModel", () => {
       caps(12),
       caps(32),
       caps(32, true),
+      // A GPU machine below the ceiling is where the GPU tier relaxation can
+      // regress without the 32 GB case noticing.
+      caps(3, true),
+      caps(6, true),
+      caps(8, true),
+      caps(12, true),
     ]) {
       const fit = getModelFit(machine, getRecommendedModel(machine));
       expect(["recommended", "acceptable"]).toContain(fit.level);

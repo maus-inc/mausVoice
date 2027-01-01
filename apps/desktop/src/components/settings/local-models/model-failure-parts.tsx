@@ -1,4 +1,5 @@
 import { Box, Button, Collapse, Typography } from "@mui/material";
+import { useTheme } from "@mui/material/styles";
 import { FormattedMessage } from "react-intl";
 import { rowFocusRingSx } from "./model-row-styles";
 
@@ -53,9 +54,12 @@ export const ModelFailureMessage = ({
   id: string;
   open: boolean;
   recovery: React.ReactNode;
-}) =>
-  message ? (
-    <Collapse in={open}>
+}) => {
+  const theme = useTheme();
+  return message ? (
+    // The shared short duration, so the disclosure matches the rest of the
+    // app's motion rather than MUI's 220 ms default.
+    <Collapse in={open} timeout={theme.transitions.duration.shorter}>
       <Box>
         <Typography
           id={id}
@@ -82,3 +86,4 @@ export const ModelFailureMessage = ({
     // waiting behind a Details toggle that has no text to open.
     <Box>{recovery}</Box>
   );
+};

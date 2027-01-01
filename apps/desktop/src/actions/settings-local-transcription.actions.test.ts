@@ -954,6 +954,61 @@ describe("cancelLocalTranscriptionModelDownload", () => {
     );
   });
 
+  it("keeps a newer cancel's parked failure when an older attempt settles late", async () => {
+    seedState({ modelSize: "tiny", statuses: statusMap({}) });
+    manager.listModelStatuses.mockResolvedValue(statusMap({}));
+    manager.getModelStatus.mockResolvedValue(status("tiny", false, false));
+    const pendings: Array<{
+      resolve: (snapshot: unknown) => void;
+      reject: (error: Error) => void;
+    }> = [];
+    manager.downloadModel.mockImplementation(
+      () =>
+        new Promise((resolve, reject) => {
+          pendings.push({ resolve, reject });
+        }),
+    );
+    manager.cancelModelDownload.mockResolvedValue({});
+
+    void downloadLocalTranscriptionModel("tiny");
+    await vi.waitFor(() =>
+      expect(manager.downloadModel).toHaveBeenCalledTimes(1),
+    );
+    await cancelLocalTranscriptionModelDownload("tiny");
+
+    // A second attempt takes the model while the first request is still open.
+    void downloadLocalTranscriptionModel("tiny");
+    await vi.waitFor(() =>
+      expect(manager.downloadModel).toHaveBeenCalledTimes(2),
+    );
+
+    let refuseCancel: ((error: Error) => void) | undefined;
+    manager.cancelModelDownload.mockImplementation(
+      () =>
+        new Promise((_resolve, reject) => {
+          refuseCancel = reject;
+        }),
+    );
+    const cancelling = cancelLocalTranscriptionModelDownload("tiny");
+    await vi.waitFor(() =>
+      expect(manager.cancelModelDownload).toHaveBeenCalledTimes(2),
+    );
+
+    // The second attempt fails while its cancel is open, so it parks that
+    // failure, and then the first attempt settles late.
+    pendings[1]?.reject(new Error("connection dropped"));
+    pendings[0]?.resolve(status("tiny", false, false));
+
+    refuseCancel?.(new Error("sidecar busy"));
+    await cancelling;
+
+    // The parked failure the cancel displaced still belongs to the row.
+    expect(
+      getAppState().settings.aiTranscription.localModelManagement.modelDownloads
+        .tiny?.status,
+    ).toBe("failed");
+  });
+
   it("applies a transfer that ended while the cancel was in flight", async () => {
     seedState({ modelSize: "tiny", statuses: statusMap({}) });
     manager.listModelStatuses.mockResolvedValue(

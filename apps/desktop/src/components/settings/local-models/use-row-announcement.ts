@@ -52,6 +52,7 @@ const spokenWhenWorkEnds = (
  */
 export const useRowAnnouncement = (
   presentation: LocalModelPresentation,
+  modelName: string,
   intl: IntlShape,
 ): string | null => {
   const [announcement, setAnnouncement] = useState<string | null>(null);
@@ -66,11 +67,16 @@ export const useRowAnnouncement = (
   const label = announcementLabel(presentation);
   const word = label ? intl.formatMessage(label) : null;
 
+  // Two transfers can report at once, so the row says which model changed. A
+  // separator rather than a sentence keeps ten catalogs free of a new string.
+  const spoken = (words: string | null): string | null =>
+    words ? `${modelName}, ${words}` : null;
+
   useEffect(() => {
     if (isWorking(kind)) {
       sawWork.current = true;
       workedAsDelete.current = kind === "deleting";
-      setAnnouncement(spokenWhileWorking(word, bucket, intl));
+      setAnnouncement(spoken(spokenWhileWorking(word, bucket, intl)));
       return;
     }
     // A delete whose status read failed lands on `unknown`, not on the state
@@ -81,13 +87,13 @@ export const useRowAnnouncement = (
       return;
     }
     setAnnouncement(
-      spokenWhenWorkEnds(workedAsDelete.current, kind, word, intl),
+      spoken(spokenWhenWorkEnds(workedAsDelete.current, kind, word, intl)),
     );
     sawWork.current = false;
     if (kind !== "unknown") {
       workedAsDelete.current = false;
     }
-  }, [kind, bucket, word, intl]);
+  }, [kind, bucket, word, intl, spoken]);
 
   return announcement;
 };

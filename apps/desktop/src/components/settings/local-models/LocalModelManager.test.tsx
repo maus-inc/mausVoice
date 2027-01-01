@@ -353,7 +353,7 @@ describe("LocalModelManager", () => {
     const row = container.querySelector('[data-model-row="tiny"]');
     const live = row?.nextElementSibling;
     expect(live?.getAttribute("aria-live")).toBe("polite");
-    expect(live?.textContent).toBe("Downloading... 50%");
+    expect(live?.textContent).toBe("Whisper Tiny, Downloading... 50%");
 
     // The job wrote every byte; the runtime has not confirmed the artifact.
     await act(async () => {
@@ -370,7 +370,7 @@ describe("LocalModelManager", () => {
           } as never;
       });
     });
-    expect(live?.textContent).toBe("Verifying");
+    expect(live?.textContent).toBe("Whisper Tiny, Verifying");
 
     await act(async () => {
       produceAppState((draft) => {
@@ -380,7 +380,7 @@ describe("LocalModelManager", () => {
           status("tiny", { downloaded: true, valid: true, checked: true });
       });
     });
-    expect(live?.textContent).toBe("Downloaded");
+    expect(live?.textContent).toBe("Whisper Tiny, Downloaded");
   });
 
   it("stays silent when the first status read settles a row", async () => {
