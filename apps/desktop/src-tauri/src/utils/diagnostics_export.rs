@@ -349,23 +349,42 @@ mod tests {
         );
     }
 
-    #[test]
-    fn archive_redacts_truncated_transcript_and_keeps_next_log_record() {
+    fn archived_log_named(name: &str, input: &str) -> String {
         let root = tempfile::tempdir().unwrap();
-        let input = "[2024-01-15][14:30:45.123][DEBUG][webview] Received transcript: {\"preview\":\"private head\nprivate continuation\n[2024-01-15][14:30:46.000][INFO][webview] Safe record";
-        std::fs::write(root.path().join("log.txt"), input).unwrap();
+        std::fs::write(root.path().join(name), input).unwrap();
         let bytes = write_diagnostics_archive(Cursor::new(Vec::new()), root.path(), "details")
             .unwrap()
             .into_inner();
         let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
         let mut content = String::new();
         archive
-            .by_name("logs/log.txt")
+            .by_name(&format!("logs/{name}"))
             .unwrap()
             .read_to_string(&mut content)
             .unwrap();
+        content
+    }
+
+    #[test]
+    fn archive_redacts_a_truncated_transcript_through_the_next_record_shaped_line() {
+        // The payload never closes, so a line that looks like a new log record
+        // is still payload text and has to stay redacted with it.
+        let content = archived_log_named(
+            "truncated.txt",
+            "[2024-01-15][14:30:45.123][DEBUG][webview] Received transcript: {\"preview\":\"private head\nprivate continuation\n[2024-01-15][14:30:46.000][INFO][webview] Safe record",
+        );
         assert!(!content.contains("private head"));
         assert!(!content.contains("private continuation"));
+        assert!(!content.contains("Safe record"));
+    }
+
+    #[test]
+    fn archive_keeps_the_record_after_a_closed_transcript_payload() {
+        let content = archived_log_named(
+            "closed.txt",
+            "[2024-01-15][14:30:45.123][DEBUG][webview] Received transcript: {\"preview\":\"private head\"}\n[2024-01-15][14:30:46.000][INFO][webview] Safe record",
+        );
+        assert!(!content.contains("private head"));
         assert!(content.contains("Safe record"));
     }
 
