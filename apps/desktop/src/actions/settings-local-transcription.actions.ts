@@ -568,13 +568,7 @@ export const selectLocalTranscriptionModel = async (
       return false;
     }
 
-    // Two rules decide this, and both must hold. The sequence keeps a choice
-    // made after this one started from being replaced by it. The saved model
-    // keeps an automatic fallback that landed mid-check from being replaced.
-    if (sequence !== modelSelectionSequence) {
-      return false;
-    }
-    if (getAppState().settings.aiTranscription.modelSize !== selectionAtStart) {
+    if (!selectionStillOurs(sequence, selectionAtStart)) {
       return false;
     }
 
@@ -596,32 +590,76 @@ export const selectLocalTranscriptionModel = async (
   }
 };
 
-const applyTransferControl = async (
-  model: LocalWhisperModel,
-  control: "pause" | "cancel",
-): Promise<void> => {
+/**
+ * Whether the selection this caller started from is still the selection. The
+ * sequence keeps a choice made after this one started from being replaced by
+ * it, and the saved model keeps an automatic fallback that landed mid-check
+ * from being replaced by a manual one that lost the race.
+ */
+const selectionStillOurs = (
+  sequenceAtStart: number,
+  selectionAtStart: string,
+): boolean =>
+  modelSelectionSequence === sequenceAtStart &&
+  getAppState().settings.aiTranscription.modelSize === selectionAtStart;
+
+/**
+ * The sidecar and device a transfer control acts on, or null outside Local
+ * mode, where there is no sidecar to address.
+ */
+const transferTarget = (): {
+  sidecarManager: ReturnType<typeof getLocalTranscriptionSidecarManager>;
+  preferGpu: boolean;
+} | null => {
   const state = getAppState();
   if (getEffectiveTranscriptionMode(state) !== "local") {
+    return null;
+  }
+  return {
+    sidecarManager: getLocalTranscriptionSidecarManager(),
+    preferGpu: getPreferGpu(state),
+  };
+};
+
+export const pauseLocalTranscriptionModelDownload = async (
+  model: LocalWhisperModel,
+): Promise<void> => {
+  const target = transferTarget();
+  if (!target) {
     return;
   }
 
-  const sidecarManager = getLocalTranscriptionSidecarManager();
-  const preferGpu = getPreferGpu(state);
+  try {
+    const snapshot = await target.sidecarManager.pauseModelDownload({
+      model,
+      preferGpu: target.preferGpu,
+    });
+    produceAppState((draft) => {
+      draft.settings.aiTranscription.localModelManagement.modelDownloads[
+        model
+      ] = snapshot;
+    });
+  } catch (error) {
+    showErrorSnackbar(
+      getIntl().formatMessage(COPY.pauseFailed, {
+        model,
+        error: toErrorMessage(error),
+      }),
+    );
+  }
+};
+
+export const cancelLocalTranscriptionModelDownload = async (
+  model: LocalWhisperModel,
+): Promise<void> => {
+  const target = transferTarget();
+  if (!target) {
+    return;
+  }
+
   let cancelled = false;
 
   try {
-    if (control === "pause") {
-      const snapshot = await sidecarManager.pauseModelDownload({
-        model,
-        preferGpu,
-      });
-      produceAppState((draft) => {
-        draft.settings.aiTranscription.localModelManagement.modelDownloads[
-          model
-        ] = snapshot;
-      });
-      return;
-    }
     // Ownership has to end before the request leaves: a progress or failure
     // snapshot that lands while the cancel is in flight would otherwise still
     // be applied, so a cancelled transfer could record a failure or revive its
@@ -631,7 +669,10 @@ const applyTransferControl = async (
     const attempt = activeDownloadAttempts.get(model);
     activeDownloadAttempts.delete(model);
     try {
-      await sidecarManager.cancelModelDownload({ model, preferGpu });
+      await target.sidecarManager.cancelModelDownload({
+        model,
+        preferGpu: target.preferGpu,
+      });
       settledWhileCancelling.delete(model);
       cancelled = true;
     } catch (error) {
@@ -656,37 +697,23 @@ const applyTransferControl = async (
     }
   } catch (error) {
     showErrorSnackbar(
-      getIntl().formatMessage(
-        control === "pause" ? COPY.pauseFailed : COPY.cancelFailed,
-        { model, error: toErrorMessage(error) },
-      ),
+      getIntl().formatMessage(COPY.cancelFailed, {
+        model,
+        error: toErrorMessage(error),
+      }),
     );
   } finally {
-    if (control === "cancel") {
-      // A refused cancel leaves the transfer running, so its snapshot has to
-      // survive. Clearing it here would let the next Download press start a
-      // second attempt over the transfer that never stopped.
-      if (cancelled) {
-        produceAppState((draft) => {
-          delete draft.settings.aiTranscription.localModelManagement
-            .modelDownloads[model];
-        });
-      }
-      await refreshLocalTranscriptionModelStatuses({ showErrors: false });
+    // A refused cancel leaves the transfer running, so its snapshot has to
+    // survive. Clearing it here would let the next Download press start a
+    // second attempt over the transfer that never stopped.
+    if (cancelled) {
+      produceAppState((draft) => {
+        delete draft.settings.aiTranscription.localModelManagement
+          .modelDownloads[model];
+      });
     }
+    await refreshLocalTranscriptionModelStatuses({ showErrors: false });
   }
-};
-
-export const pauseLocalTranscriptionModelDownload = async (
-  model: LocalWhisperModel,
-): Promise<void> => {
-  await applyTransferControl(model, "pause");
-};
-
-export const cancelLocalTranscriptionModelDownload = async (
-  model: LocalWhisperModel,
-): Promise<void> => {
-  await applyTransferControl(model, "cancel");
 };
 
 export const resumeLocalTranscriptionModelDownload = async (
@@ -809,10 +836,7 @@ export const selectValidLocalTranscriptionFallbackModel =
     }
     // A user choice made while validation awaited must win over the fallback,
     // whether it has committed yet or is still checking.
-    if (modelSelectionSequence !== sequenceAtStart) {
-      return;
-    }
-    if (getAppState().settings.aiTranscription.modelSize !== selectionAtStart) {
+    if (!selectionStillOurs(sequenceAtStart, selectionAtStart)) {
       return;
     }
     await setPreferredTranscriptionModelSize(model);
