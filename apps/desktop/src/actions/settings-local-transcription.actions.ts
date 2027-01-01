@@ -23,6 +23,8 @@ import {
 } from "../utils/local-transcription.utils";
 import { getEffectiveTranscriptionMode } from "../utils/user.utils";
 import { toErrorMessage } from "../sidecars/sidecar.utils";
+import { getIntl } from "../i18n/intl";
+import { defineMessage } from "react-intl";
 import { showErrorSnackbar } from "./app.actions";
 import {
   setPreferredTranscriptionDevice,
@@ -107,6 +109,46 @@ let modelStatusRefreshGeneration = 0;
  */
 const activeDownloadAttempts = new Map<LocalWhisperModel, symbol>();
 
+/**
+ * The sentences this file shows the user. They are defined once here because a
+ * failure message is stored on the download snapshot and read back by the row's
+ * details panel, so it has to be resolved in the user's locale at the point the
+ * failure is recorded.
+ */
+const COPY = {
+  stoppedEarly: defineMessage({
+    defaultMessage: "The download stopped before the model finished.",
+  }),
+  loadFailed: defineMessage({
+    defaultMessage: "The download finished but the model could not be loaded.",
+  }),
+  selectNeedsDownload: defineMessage({
+    defaultMessage: "Download this model before selecting it.",
+  }),
+  selectCheckFailed: defineMessage({
+    defaultMessage:
+      "This model did not pass its check. Download it again before selecting it.",
+  }),
+  selectionRejected: defineMessage({
+    defaultMessage: "{model} did not pass its check and was not selected.",
+  }),
+  checkFailed: defineMessage({
+    defaultMessage: "Unable to check {model}: {error}",
+  }),
+  pauseFailed: defineMessage({
+    defaultMessage: "Unable to pause the download for {model}: {error}",
+  }),
+  cancelFailed: defineMessage({
+    defaultMessage: "Unable to cancel the download for {model}: {error}",
+  }),
+  downloadFailed: defineMessage({
+    defaultMessage: "Unable to download {model}: {error}",
+  }),
+  downloadedButUnusable: defineMessage({
+    defaultMessage: "{model} downloaded but could not be loaded: {error}",
+  }),
+};
+
 type SettledTransfer =
   { outcome: "completed" } | { outcome: "failed"; message: string };
 
@@ -119,7 +161,10 @@ type SettledTransfer =
  * lets that cancel apply the real outcome instead of leaving the row on a
  * snapshot that never stopped.
  */
-const settledWhileCancelling = new Map<LocalWhisperModel, SettledTransfer>();
+const settledWhileCancelling = new Map<
+  LocalWhisperModel,
+  { attempt: symbol; settled: SettledTransfer }
+>();
 
 const settledTransfer = (
   finalStatus: LocalSidecarModelStatus | null,
@@ -127,14 +172,14 @@ const settledTransfer = (
   if (!finalStatus?.downloaded) {
     return {
       outcome: "failed",
-      message: "The download stopped before the model finished.",
+      message: getIntl().formatMessage(COPY.stoppedEarly),
     };
   }
   return finalStatus.valid
     ? { outcome: "completed" }
     : {
         outcome: "failed",
-        message: "The download finished but the model could not be loaded.",
+        message: getIntl().formatMessage(COPY.loadFailed),
       };
 };
 
@@ -364,6 +409,11 @@ export const downloadLocalTranscriptionModel = async (
   if (isLocalTranscriptionModelDownloadInProgress(existingDownload)) {
     return;
   }
+  // A resume starts from the paused snapshot the row already shows, so a
+  // request that rejects before its first progress tick leaves that snapshot
+  // in place and has to be reported rather than read as a pause.
+  const resumingPausedTransfer = existingDownload?.status === "paused";
+  let sawProgress = false;
 
   const sidecarManager = getLocalTranscriptionSidecarManager();
   const preferGpu = getPreferGpu(state);
@@ -381,13 +431,17 @@ export const downloadLocalTranscriptionModel = async (
         // A cancel ends ownership before its request leaves, so a report that
         // was already in flight cannot revive the row it was cancelled from.
         if (ownsAttempt()) {
+          sawProgress = true;
           applyDownloadProgress(model, snapshot);
         }
       },
     });
 
     if (!ownsAttempt()) {
-      settledWhileCancelling.set(model, settledTransfer(finalStatus));
+      settledWhileCancelling.set(model, {
+        attempt,
+        settled: settledTransfer(finalStatus),
+      });
       return;
     }
 
@@ -401,8 +455,8 @@ export const downloadLocalTranscriptionModel = async (
   } catch (error) {
     if (!ownsAttempt()) {
       settledWhileCancelling.set(model, {
-        outcome: "failed",
-        message: toErrorMessage(error),
+        attempt,
+        settled: { outcome: "failed", message: toErrorMessage(error) },
       });
       return;
     }
@@ -410,6 +464,18 @@ export const downloadLocalTranscriptionModel = async (
       getAppState().settings.aiTranscription.localModelManagement
         .modelDownloads[model];
     if (current?.status === "paused" || current?.status === "canceled") {
+      if (
+        current?.status === "paused" &&
+        resumingPausedTransfer &&
+        !sawProgress
+      ) {
+        showErrorSnackbar(
+          getIntl().formatMessage(COPY.downloadFailed, {
+            model,
+            error: toErrorMessage(error),
+          }),
+        );
+      }
       return;
     }
 
@@ -417,9 +483,10 @@ export const downloadLocalTranscriptionModel = async (
     const transferCompleted = recordDownloadFailure(model, message);
     await refreshLocalTranscriptionModelStatuses({ showErrors: false });
     showErrorSnackbar(
-      transferCompleted
-        ? `The '${model}' model downloaded but could not be loaded: ${message}`
-        : `Unable to download '${model}' model: ${message}`,
+      getIntl().formatMessage(
+        transferCompleted ? COPY.downloadedButUnusable : COPY.downloadFailed,
+        { model, error: message },
+      ),
     );
   } finally {
     if (ownsAttempt()) {
@@ -448,14 +515,12 @@ export const selectLocalTranscriptionModel = async (
   const status = management.modelStatuses[normalized];
 
   if (!status?.downloaded) {
-    showErrorSnackbar("Download this model before selecting it.");
+    showErrorSnackbar(getIntl().formatMessage(COPY.selectNeedsDownload));
     return false;
   }
 
   if (status.checked && !status.valid) {
-    showErrorSnackbar(
-      "This model did not pass its check. Download it again before selecting it.",
-    );
+    showErrorSnackbar(getIntl().formatMessage(COPY.selectCheckFailed));
     return false;
   }
 
@@ -496,7 +561,9 @@ export const selectLocalTranscriptionModel = async (
     if (!validated.downloaded || !validated.valid) {
       showErrorSnackbar(
         validated.validationError ??
-          `'${normalized}' did not pass its check and was not selected.`,
+          getIntl().formatMessage(COPY.selectionRejected, {
+            model: normalized,
+          }),
       );
       return false;
     }
@@ -515,7 +582,10 @@ export const selectLocalTranscriptionModel = async (
     return true;
   } catch (error) {
     showErrorSnackbar(
-      `Unable to check '${normalized}' model: ${toErrorMessage(error)}`,
+      getIntl().formatMessage(COPY.checkFailed, {
+        model: normalized,
+        error: toErrorMessage(error),
+      }),
     );
     return false;
   } finally {
@@ -565,23 +635,31 @@ const applyTransferControl = async (
       settledWhileCancelling.delete(model);
       cancelled = true;
     } catch (error) {
-      if (attempt !== undefined) {
+      // Ownership only comes back if nothing newer took it while the cancel
+      // was in flight. Restoring it over a newer attempt would make that
+      // attempt's reports look like a stranger's and drop them.
+      if (attempt !== undefined && !activeDownloadAttempts.has(model)) {
         activeDownloadAttempts.set(model, attempt);
       }
       // A refusal means the backend has no job left to cancel, so the transfer
       // already ended. Its result landed while the cancel held ownership and
       // was ignored, so it is applied here rather than left on the row as a
-      // snapshot that never stops.
-      const settled = settledWhileCancelling.get(model);
-      if (settled) {
+      // snapshot that never stops. Only the outcome this cancel displaced is
+      // applied: one parked by another attempt describes a transfer that is no
+      // longer the one on the row.
+      const parked = settledWhileCancelling.get(model);
+      if (parked && parked.attempt === attempt) {
         settledWhileCancelling.delete(model);
-        await applySettledTransfer(model, settled);
+        await applySettledTransfer(model, parked.settled);
       }
       throw error;
     }
   } catch (error) {
     showErrorSnackbar(
-      `Unable to ${control} download for '${model}': ${toErrorMessage(error)}`,
+      getIntl().formatMessage(
+        control === "pause" ? COPY.pauseFailed : COPY.cancelFailed,
+        { model, error: toErrorMessage(error) },
+      ),
     );
   } finally {
     if (control === "cancel") {

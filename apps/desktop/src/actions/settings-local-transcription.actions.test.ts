@@ -6,6 +6,7 @@ import {
 } from "../state/settings.state";
 import { getAppState, produceAppState, setAppState } from "../store";
 import type { LocalWhisperModel } from "../utils/local-transcription.utils";
+import type { LocalSidecarDownloadSnapshot } from "../sidecars/local-transcription.sidecar";
 import { resolveLocalModelPresentation } from "../utils/local-model-presentation";
 import { showErrorSnackbar } from "./app.actions";
 import {
@@ -305,8 +306,8 @@ describe("refreshLocalTranscriptionModelStatuses", () => {
 const downloadSnapshot = (
   status:
     "pending" | "running" | "paused" | "completed" | "failed" | "canceled",
-  overrides: Record<string, unknown> = {},
-) => ({
+  overrides: Partial<LocalSidecarDownloadSnapshot> = {},
+): LocalSidecarDownloadSnapshot => ({
   jobId: "job-1",
   model: "tiny" as LocalWhisperModel,
   status,
@@ -321,7 +322,7 @@ const seedDownload = (snapshot: ReturnType<typeof downloadSnapshot>) => {
   seedState({ modelSize: "tiny", statuses: statusMap({}) });
   produceAppState((draft) => {
     draft.settings.aiTranscription.localModelManagement.modelDownloads.tiny =
-      snapshot as never;
+      snapshot;
   });
 };
 
@@ -403,9 +404,9 @@ describe("downloadLocalTranscriptionModel", () => {
     ).toMatchObject({ downloaded: true, checked: true, valid: false });
   });
 
-  it("leaves a paused job paused when its request rejects", async () => {
+  it("keeps a paused job paused and says why the resume failed", async () => {
     seedDownload(downloadSnapshot("paused"));
-    manager.downloadModel.mockRejectedValue(new Error("aborted"));
+    manager.downloadModel.mockRejectedValue(new Error("sidecar gone"));
 
     await downloadLocalTranscriptionModel("tiny");
 
@@ -413,6 +414,11 @@ describe("downloadLocalTranscriptionModel", () => {
       getAppState().settings.aiTranscription.localModelManagement.modelDownloads
         .tiny,
     ).toMatchObject({ status: "paused" });
+    // The row stays resumable, so the failure has to be spoken: otherwise the
+    // Resume press does nothing and nothing says why.
+    expect(vi.mocked(showErrorSnackbar)).toHaveBeenCalledWith(
+      expect.stringContaining("sidecar gone"),
+    );
   });
 
   it("does not start a second transfer for a model already downloading", async () => {
@@ -693,7 +699,7 @@ describe("deleteLocalTranscriptionModel", () => {
         downloadSnapshot("failed", {
           jobId: "lost-job",
           error: "network down",
-        }) as never;
+        });
     });
     manager.deleteModel.mockResolvedValue(status("tiny", false, false));
     manager.listModelStatuses.mockResolvedValue(
