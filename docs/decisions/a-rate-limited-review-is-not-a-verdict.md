@@ -16,9 +16,12 @@ different responses. The base branch may be absent from
 `auto_review.base_branches` in `.coderabbit.yaml`, which
 `coderabbit-reviews-every-stacking-base.md` covers. Or the author's included
 allowance is used up. The allowance message states the current rate, for example
-one review per hour over a rolling seven-day window, and each new request
-re-anchors that window rather than advancing it, so repeated requests do not
-converge on a review.
+one review per hour over a rolling seven-day window. Reviews age out of that
+window as they pass the interval, so a refused request does not push the next
+available review further away. On this branch a review completed at 04:28, a
+request at 04:47 was refused, and the head pushed at 05:26 was reviewed normally
+at 05:34. To check availability, read the CodeRabbit check run on the head with
+`gh pr checks` or the CodeRabbit dashboard, then request once and let it run.
 
 ## Decision
 
@@ -30,12 +33,17 @@ When the allowance is exhausted:
 - Do not claim a CodeRabbit verdict on that head, and do not describe a pending
   request as progress.
 - Do not treat `neutral`, `skipping`, or `Review rate limited` as a pass.
-- Do not keep requesting on a short interval. Each request re-anchors the window.
+- Do not keep requesting on a short interval. One request per head, then let the
+  allowance age out.
 
-A verdict needs the allowance to reset, usage-based billing, or a review started
-from the CodeRabbit dashboard, which is a human action. The rest of the review
-loop continues meanwhile: the local passes in `REVIEW.md`, `FULL-REVIEW.md` and
-the profile in `.coderabbit.yaml`, plus the other reviewers that do run.
+A verdict needs the allowance to reset, a review started from the CodeRabbit
+dashboard, which is a human action, or usage-based billing where the plan is
+eligible for it. Public repository reviews keep the open-source rate limits and
+do not draw on credits, so billing is not a lever on a public repository.
+
+The rest of the review loop continues meanwhile: the local passes in `REVIEW.md`,
+`FULL-REVIEW.md` and the profile in `.coderabbit.yaml`, plus the other reviewers
+that do run.
 
 ## Consequences
 

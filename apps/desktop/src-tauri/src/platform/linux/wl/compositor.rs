@@ -743,6 +743,23 @@ fn kde_desktop_name(action_name: &str) -> String {
     )
 }
 
+/// The shortcut a binding syncs to KDE, or `None` when it takes no part in the
+/// sync. A modifier-only combo has no KDE equivalent, and the desktop file for it
+/// must not be claimed, because the cleanup would then delete a file it still needs.
+fn kde_shortcut_for(binding: &CompositorBinding) -> Option<String> {
+    if binding.keys.is_empty() {
+        return None;
+    }
+    if !has_non_modifier_key(&binding.keys) {
+        log::warn!(
+            "Skipping KDE binding for '{}': modifier-only combos are not supported",
+            binding.action_name
+        );
+        return None;
+    }
+    Some(keys_to_kde_binding(&binding.keys))
+}
+
 fn write_kde_desktop_file(
     apps_dir: &Path,
     script_path: &Path,
@@ -835,34 +852,48 @@ fn sync_kde(script_path: &Path, bindings: &[CompositorBinding]) -> Result<(), St
 
     let mut desired_names = Vec::new();
     let mut synced = 0;
+    // A failure part way through must not stop the refresh below, and it must not
+    // shrink the desired set, because the cleanup deletes every file the set does
+    // not name.
+    let mut first_error: Option<String> = None;
     for binding in bindings {
-        if binding.keys.is_empty() {
+        let Some(shortcut) = kde_shortcut_for(binding) else {
             continue;
+        };
+        let desktop_name = kde_desktop_name(&binding.action_name);
+        desired_names.push(desktop_name.clone());
+        match write_kde_desktop_file(&apps_dir, script_path, binding, &shortcut) {
+            Ok((_, changed)) => desktop_files_changed |= changed,
+            Err(err) => {
+                first_error.get_or_insert(err);
+            }
         }
-        if !has_non_modifier_key(&binding.keys) {
-            log::warn!(
-                "Skipping KDE binding for '{}': modifier-only combos are not supported",
-                binding.action_name
-            );
-            continue;
+        match register_kde_shortcut(kwriteconfig, &desktop_name, &shortcut, &binding.action_name) {
+            Ok(()) => synced += 1,
+            Err(err) => {
+                first_error.get_or_insert(err);
+            }
         }
-
-        let shortcut = keys_to_kde_binding(&binding.keys);
-        let (desktop_name, changed) =
-            write_kde_desktop_file(&apps_dir, script_path, binding, &shortcut)?;
-        desktop_files_changed |= changed;
-        register_kde_shortcut(kwriteconfig, &desktop_name, &shortcut, &binding.action_name)?;
-        desired_names.push(desktop_name);
-        synced += 1;
     }
-    remove_stale_kde_shortcut_groups(kwriteconfig, &shortcuts_rc, &desired_names)?;
-    desktop_files_changed |= remove_stale_kde_desktop_files(&apps_dir, &desired_names)?;
+    if let Err(err) = remove_stale_kde_shortcut_groups(kwriteconfig, &shortcuts_rc, &desired_names)
+    {
+        first_error.get_or_insert(err);
+    }
+    match remove_stale_kde_desktop_files(&apps_dir, &desired_names) {
+        Ok(changed) => desktop_files_changed |= changed,
+        Err(err) => {
+            first_error.get_or_insert(err);
+        }
+    }
 
     rebuild_kde_sycoca(desktop_files_changed);
     restart_kglobalaccel();
 
     log::info!("Synced {synced} KDE compositor hotkeys");
-    Ok(())
+    match first_error {
+        Some(err) => Err(err),
+        None => Ok(()),
+    }
 }
 
 // --- Cosmic ---
@@ -1443,6 +1474,29 @@ mod kde_sync_tests {
             action_name: action_name.to_string(),
             keys: vec!["ctrl".to_string(), "KeyA".to_string()],
         }
+    }
+
+    #[test]
+    fn only_a_binding_with_a_real_key_takes_part_in_the_sync() {
+        assert_eq!(
+            kde_shortcut_for(&binding("dictate")).as_deref(),
+            Some("Ctrl+A")
+        );
+        assert_eq!(
+            kde_shortcut_for(&CompositorBinding {
+                action_name: "hold-to-talk".to_string(),
+                keys: vec!["ctrl".to_string()],
+            }),
+            None,
+            "a modifier-only combo has no KDE equivalent"
+        );
+        assert_eq!(
+            kde_shortcut_for(&CompositorBinding {
+                action_name: "unbound".to_string(),
+                keys: Vec::new(),
+            }),
+            None
+        );
     }
 
     #[test]
