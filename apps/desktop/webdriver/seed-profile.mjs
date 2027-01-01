@@ -2,7 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { fileURLToPath } from "node:url";
+
+import { runAsScript } from "./run-as-script.mjs";
 
 // A fresh install lands on onboarding, which renders no title bar and no
 // profile dialog, so the window-chrome specs skip there. Seeding the local
@@ -86,11 +87,4 @@ const main = () => {
   console.log(`Seeded ${dbPath}: ${JSON.stringify(row)}`);
 };
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  try {
-    main();
-  } catch (error) {
-    console.error(error instanceof Error ? error.message : error);
-    process.exit(1);
-  }
-}
+runAsScript(import.meta.url, main);

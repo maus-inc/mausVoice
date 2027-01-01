@@ -140,6 +140,9 @@ const motifClearsDecorations = (hints: string): boolean => {
 const profileTrigger = async (context: Mocha.Context) => {
   const trigger = await browser.$("button*=Edit profile");
   if (await trigger.isExisting()) return trigger;
+  // The skip is the documented local opt-out and the only path that takes it,
+  // so the audit's added-skip rule is answered here rather than by dropping it.
+  // fallow-ignore-next-line weakened-tests
   if (process.env.WDIO_ALLOW_UNONBOARDED === "1") context.skip();
   throw new Error(
     "the Edit profile trigger is absent, so this profile has not finished onboarding. " +
@@ -157,41 +160,48 @@ const profileTrigger = async (context: Mocha.Context) => {
  * to the log, because an unexpected modal is worth naming rather than stepping
  * around silently.
  */
-const dismissOpenDialog = async (): Promise<void> => {
-  const text = await browser.execute(
+const dialogText = (): Promise<string | null> =>
+  browser.execute(
     () =>
       document.querySelector('[role="dialog"]')?.textContent?.slice(0, 120) ??
       null,
   );
+
+const waitForNoDialog = (timeoutMsg: string): Promise<unknown> =>
+  browser.waitUntil(async () => !(await isDialogOpen()), {
+    timeout: 5_000,
+    timeoutMsg,
+  });
+
+/** Walks the tour to its last page. A dialog with no tour control is left to
+ * the caller, which dismisses it the way the product does. */
+const advanceTour = async (
+  dialog: ReturnType<typeof browser.$>,
+): Promise<void> => {
+  for (let page = 0; page < 6; page += 1) {
+    const done = await dialog.$("button*=Got it");
+    if (await done.isExisting()) {
+      await done.click();
+      return;
+    }
+    const next = await dialog.$("button*=Next");
+    if (!(await next.isExisting())) return;
+    await next.click();
+    await browser.pause(300);
+  }
+};
+
+const dismissOpenDialog = async (): Promise<void> => {
+  const text = await dialogText();
   if (text === null) return;
   console.log(
     `dismissing a dialog that was already open: ${JSON.stringify(text)}`,
   );
-  const dialog = await browser.$('[role="dialog"]');
-  for (let page = 0; page < 6; page += 1) {
-    const dismiss = await dialog.$("button*=Got it");
-    if (await dismiss.isExisting()) {
-      await dismiss.click();
-      break;
-    }
-    const next = await dialog.$("button*=Next");
-    if (!(await next.isExisting())) break;
-    await next.click();
-    await browser.pause(300);
-  }
-  // A dialog with neither control is one this suite opened, and Escape is its
-  // dismissal path. Pressing it after the tour is gone costs nothing.
+  await advanceTour(await browser.$('[role="dialog"]'));
+  // A dialog with neither tour control is one this suite opened, and Escape is
+  // its dismissal path. Pressing it after the tour is gone costs nothing.
   await browser.keys(["Escape"]);
-  await browser.waitUntil(
-    async () =>
-      !(await browser.execute(
-        () => document.querySelector('[role="dialog"]') !== null,
-      )),
-    {
-      timeout: 5_000,
-      timeoutMsg: "the dialog that was already open did not close",
-    },
-  );
+  await waitForNoDialog("the dialog that was already open did not close");
 };
 
 const isDialogOpen = (): Promise<boolean> =>
@@ -245,8 +255,6 @@ type DialogGeometry = {
 const readDialogGeometry = (): Promise<DialogGeometry | null> =>
   browser.execute(() => {
     const bar = document.querySelector("[data-focused]");
-    const modalRoot = document.querySelector(".MuiDialog-root");
-    const backdrop = document.querySelector(".MuiBackdrop-root");
     if (!(bar instanceof HTMLElement)) return null;
     const barRect = bar.getBoundingClientRect();
     const probeY = Math.round(barRect.top + barRect.height / 2);
@@ -257,16 +265,21 @@ const readDialogGeometry = (): Promise<DialogGeometry | null> =>
       );
       return hit !== null && bar.contains(hit);
     });
-    const paper = document.querySelector(".MuiDialog-paper");
+    const pointerEvents = (selector: string): string | null => {
+      const node = document.querySelector(selector);
+      return node === null ? null : getComputedStyle(node).pointerEvents;
+    };
+    const top = (selector: string): number | null => {
+      const node = document.querySelector(selector);
+      return node === null
+        ? null
+        : Math.round(node.getBoundingClientRect().top);
+    };
     return {
       barHeight: Math.round(barRect.height),
-      rootPointerEvents: modalRoot
-        ? getComputedStyle(modalRoot).pointerEvents
-        : null,
-      paperPointerEvents: paper ? getComputedStyle(paper).pointerEvents : null,
-      backdropTop: backdrop
-        ? Math.round(backdrop.getBoundingClientRect().top)
-        : null,
+      rootPointerEvents: pointerEvents(".MuiDialog-root"),
+      paperPointerEvents: pointerEvents(".MuiDialog-paper"),
+      backdropTop: top(".MuiBackdrop-root"),
       probes,
     };
   });

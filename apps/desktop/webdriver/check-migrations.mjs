@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
-import { fileURLToPath } from "node:url";
 
+import { runAsScript } from "./run-as-script.mjs";
 import { databasePath } from "./seed-profile.mjs";
 
 // The launch step waits for the app's own `startup stage=setup-complete` log
@@ -75,11 +75,4 @@ const main = () => {
   );
 };
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  try {
-    main();
-  } catch (error) {
-    console.error(error instanceof Error ? error.message : error);
-    process.exit(1);
-  }
-}
+runAsScript(import.meta.url, main);

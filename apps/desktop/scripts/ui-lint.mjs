@@ -214,40 +214,65 @@ function scanLegacyBlues(rel, text) {
 // finding still points at the line it came from.
 //
 // A string that spells a layer out is inert, so its contents are masked too,
-// unless it is the value of a `zIndex` property, where the string reaches the
-// DOM as the layer itself. CSS has no `//` form, so only its block comments are
+// unless it is the value of a `zIndex` property or it is handed to the DOM as
+// the style itself. CSS has no `//` form, so only its block comments are
 // masked, and a quote inside one of those is skipped so a value such as
 // `content: "/*"` cannot blank the rest of the file.
-function maskComments(rel, text) {
+
+const LAYER_TEXT = /\bz-?index\s*[:=]/i;
+const Z_INDEX_KEY = /^["']?z-?index["']?$/i;
+const CSS_TEXT_KEY = /^["']?css-?text["']?$/i;
+const CSS_TEXT_IDENT = /^css-?text$/i;
+const STRING_NODE_KINDS = new Set([
+  ts.SyntaxKind.StringLiteral,
+  ts.SyntaxKind.NoSubstitutionTemplateLiteral,
+  ts.SyntaxKind.TemplateExpression,
+]);
+
+const makeMask = (text) => {
   const masked = text.split("");
   const mask = (ranges) => {
     for (const range of ranges ?? []) {
       for (let i = range.pos; i < range.end; i += 1) masked[i] = " ";
     }
   };
-  if (extname(rel) === ".css") {
-    let i = 0;
-    while (i < text.length) {
-      const char = text[i];
-      if (char === '"' || char === "'") {
-        i += 1;
-        while (i < text.length && text[i] !== char) {
-          i += text[i] === "\\" ? 2 : 1;
-        }
-        i += 1;
-        continue;
-      }
-      if (char === "/" && text[i + 1] === "*") {
-        const close = text.indexOf("*/", i + 2);
-        const end = close === -1 ? text.length : close + 2;
-        mask([{ pos: i, end }]);
-        i = end;
-        continue;
-      }
-      i += 1;
+  return { masked, mask };
+};
+
+// `//` is not a comment in CSS, and a quote can hold a `/*`, so the scan walks
+// the text and skips quoted runs before it looks for a block comment.
+function maskCssComments(text, mask) {
+  let i = 0;
+  while (i < text.length) {
+    const char = text[i];
+    if (char === '"' || char === "'") {
+      i = skipQuoted(text, i);
+      continue;
     }
-    return masked.join("");
+    if (char === "/" && text[i + 1] === "*") {
+      const close = text.indexOf("*/", i + 2);
+      const end = close === -1 ? text.length : close + 2;
+      mask([{ pos: i, end }]);
+      i = end;
+      continue;
+    }
+    i += 1;
   }
+}
+
+function skipQuoted(text, start) {
+  const quote = text[start];
+  let i = start + 1;
+  while (i < text.length && text[i] !== quote) {
+    i += text[i] === "\\" ? 2 : 1;
+  }
+  return i + 1;
+}
+
+// Comments sit between tokens, so the walk has to reach tokens too. A node walk
+// alone misses a comment with no node after it, such as the only argument of a
+// call.
+function maskScriptComments(rel, text, mask) {
   const scriptKind =
     extname(rel) === ".tsx" ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
   const sourceFile = ts.createSourceFile(
@@ -257,9 +282,6 @@ function maskComments(rel, text) {
     true,
     scriptKind,
   );
-  // Comments sit between tokens, so the walk has to reach tokens too. A node
-  // walk alone misses a comment with no node after it, such as the only
-  // argument of a call.
   const visit = (node) => {
     mask(ts.getLeadingCommentRanges(text, node.getFullStart()));
     mask(ts.getTrailingCommentRanges(text, node.getEnd()));
@@ -273,72 +295,77 @@ function maskComments(rel, text) {
     }
   };
   visit(sourceFile);
+  maskInertLayerExamples(sourceFile, mask);
+}
 
-  // A string handed to `cssText` or to `setAttribute("style", ...)` lands in the
-  // DOM as the style itself, so the scan reads it like a style block.
-  const reachesDomAsStyle = (node, parent) => {
-    if (parent?.kind === ts.SyntaxKind.PropertyAssignment) {
-      return /^["']?css-?text["']?$/i.test(parent.name.getText(sourceFile));
-    }
-    if (parent?.kind === ts.SyntaxKind.BinaryExpression) {
-      const left = parent.left;
-      if (left?.kind === ts.SyntaxKind.PropertyAccessExpression) {
-        return /^css-?text$/i.test(left.name.getText(sourceFile));
-      }
-      if (left?.kind === ts.SyntaxKind.ElementAccessExpression) {
-        return /^["']css-?text["']$/i.test(
-          left.argumentExpression?.getText(sourceFile) ?? "",
-        );
-      }
-      return false;
-    }
-    if (parent?.kind === ts.SyntaxKind.CallExpression) {
-      const first = parent.arguments[0];
-      return (
-        parent.arguments[1] === node &&
-        parent.expression.getText(sourceFile).endsWith("setAttribute") &&
-        first?.kind === ts.SyntaxKind.StringLiteral &&
-        first.text === "style"
-      );
-    }
-    return false;
-  };
+// A string handed to `cssText`, or to `setAttribute` for the style attribute,
+// lands in the DOM as the style itself, so the scan reads it like a style
+// block. A string anywhere else is documentation and stays inert.
+function stringReachesDom(node, parent) {
+  if (parent?.kind === ts.SyntaxKind.PropertyAssignment) {
+    return CSS_TEXT_KEY.test(parent.name.getText());
+  }
+  if (parent?.kind === ts.SyntaxKind.BinaryExpression) {
+    return assignmentTargetReachesDom(parent.left);
+  }
+  return setsStyleAttribute(node, parent);
+}
 
-  const maskInertLayerExample = (node) => {
-    const kind = node.kind;
-    const isStringLike =
-      kind === ts.SyntaxKind.StringLiteral ||
-      kind === ts.SyntaxKind.NoSubstitutionTemplateLiteral ||
-      kind === ts.SyntaxKind.TemplateExpression;
-    if (isStringLike && /\bz-?index\s*[:=]/i.test(node.getText(sourceFile))) {
-      const parent = node.parent;
-      const isLayerValue =
-        parent?.kind === ts.SyntaxKind.PropertyAssignment &&
-        /^["']?z-?index["']?$/i.test(parent.name.getText(sourceFile));
-      if (!isLayerValue && !reachesDomAsStyle(node, parent)) {
-        if (kind !== ts.SyntaxKind.TemplateExpression) {
-          mask([{ pos: node.getStart(sourceFile), end: node.getEnd() }]);
-          ts.forEachChild(node, maskInertLayerExample);
-          return;
-        }
-        // Only the literal chunks are inert. A substitution is code, so a layer
-        // written inside `${...}` stays visible to the scan.
-        mask([
-          { pos: node.head.getStart(sourceFile), end: node.head.getEnd() },
-        ]);
-        for (const span of node.templateSpans) {
-          mask([
-            {
-              pos: span.literal.getStart(sourceFile),
-              end: span.literal.getEnd(),
-            },
-          ]);
-        }
-      }
-    }
-    ts.forEachChild(node, maskInertLayerExample);
+const isStyleName = (node) =>
+  node?.kind === ts.SyntaxKind.StringLiteral && node.text === "style";
+
+function setsStyleAttribute(node, parent) {
+  if (parent?.kind !== ts.SyntaxKind.CallExpression) return false;
+  if (!parent.expression.getText().endsWith("setAttribute")) return false;
+  const [attribute, value] = parent.arguments;
+  return value === node && isStyleName(attribute);
+}
+
+function assignmentTargetReachesDom(left) {
+  if (left?.kind === ts.SyntaxKind.PropertyAccessExpression) {
+    return CSS_TEXT_IDENT.test(left.name.getText());
+  }
+  if (left?.kind !== ts.SyntaxKind.ElementAccessExpression) return false;
+  return CSS_TEXT_KEY.test(left.argumentExpression?.getText() ?? "");
+}
+
+const isLayerValue = (parent) =>
+  parent?.kind === ts.SyntaxKind.PropertyAssignment &&
+  Z_INDEX_KEY.test(parent.name.getText());
+
+// Only the literal chunks of a template are inert. A substitution is code, so a
+// layer written inside `${...}` stays visible to the scan.
+function maskString(node, mask) {
+  if (node.kind !== ts.SyntaxKind.TemplateExpression) {
+    mask([{ pos: node.getStart(), end: node.getEnd() }]);
+    return;
+  }
+  mask([{ pos: node.head.getStart(), end: node.head.getEnd() }]);
+  for (const span of node.templateSpans) {
+    mask([{ pos: span.literal.getStart(), end: span.literal.getEnd() }]);
+  }
+}
+
+function maskInertLayerExamples(sourceFile, mask) {
+  const visit = (node) => {
+    const inert =
+      STRING_NODE_KINDS.has(node.kind) &&
+      LAYER_TEXT.test(node.getText(sourceFile)) &&
+      !isLayerValue(node.parent) &&
+      !stringReachesDom(node, node.parent);
+    if (inert) maskString(node, mask);
+    ts.forEachChild(node, visit);
   };
-  maskInertLayerExample(sourceFile);
+  visit(sourceFile);
+}
+
+function maskComments(rel, text) {
+  const { masked, mask } = makeMask(text);
+  if (extname(rel) === ".css") {
+    maskCssComments(text, mask);
+  } else {
+    maskScriptComments(rel, text, mask);
+  }
   return masked.join("");
 }
 
