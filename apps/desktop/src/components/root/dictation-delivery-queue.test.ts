@@ -241,11 +241,12 @@ describe("shouldPublishTakeIdle", () => {
 });
 
 describe("shouldDetachFinalize", () => {
-  it("never detaches, so the pill is held until insertion succeeds", () => {
-    // The pill is held from capture through transcription, polishing and
-    // insertion; only a completed delivery releases it. Detaching here would
-    // let a second recording overlap the first take's transcription, in agent
-    // mode or with review-before-insert.
+  it("never detaches, so the take stays queued until finalization settles it", () => {
+    // The flag only says the queue does not detach the finalize step. The slot
+    // itself is released by finalization, after a delivery that succeeded,
+    // delivered nothing, or failed. Detaching here would let a second
+    // recording overlap the first take's transcription, in agent mode or with
+    // review-before-insert.
     expect(shouldDetachFinalize()).toBe(false);
   });
 });

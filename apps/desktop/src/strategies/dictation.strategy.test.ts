@@ -393,6 +393,14 @@ describe("DictationStrategy backlog lifecycle", () => {
     await routed.promise;
     await Promise.resolve();
 
+    // The failure has to have been observed for the assertion below to mean
+    // anything: the route was attempted once, with this segment's text.
+    expect(routeTranscriptOutputMock).toHaveBeenCalledTimes(1);
+    expect(routeTranscriptOutputMock).toHaveBeenCalledWith(
+      expect.objectContaining({ text: "partial ", isInterim: true }),
+      null,
+      expect.any(Object),
+    );
     expect(appendToDictationBacklogMock).not.toHaveBeenCalled();
   });
 
