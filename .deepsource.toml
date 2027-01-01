@@ -1,15 +1,34 @@
 version = 1
 
-# The repo's Node tooling (apps/desktop/scripts/*.mjs, scripts/*.mjs) is
-# written as ES modules. Without this declaration DeepSource parses .mjs
-# files as classic scripts and reports bogus "'import' and 'export' may
-# appear only with sourceType: module" errors on every one of them.
+# The repo's Node tooling is written as ES modules. `module_system` makes the
+# analyzer parse `.js` as a module, which the harness needs because
+# `apps/desktop/package.json` sets `"type": "module"`.
 [[analyzers]]
 name = "javascript"
 enabled = true
 
   [analyzers.meta]
   module_system = "es-modules"
+
+# The JavaScript analyzer parses `.mjs` as a classic script and raises JS-0833,
+# "'import' and 'export' may appear only with 'sourceType: module'", on every
+# `.mjs` file that imports anything. `module_system` does not change that.
+# Measured on pull request #595. All five `.mjs` files in its diff raised it,
+# while the ESM `.js` files in the same directories
+# (`apps/desktop/webdriver/wdio.conf.js`, `driver-paths.js`) parsed clean. The
+# extension decides, not the code. A parse error produces no findings, so
+# analysing those files buys nothing.
+#
+# Renaming is not the way out. The root `package.json` declares no `type`, so
+# `.mjs` is how a root-level script is ESM, and the tree uses that convention
+# throughout. These files stay covered by oxlint, prettier, vitest,
+# `node --test` and `tsc` wherever a tsconfig includes them.
+[[overrides]]
+paths = ["**/*.mjs"]
+
+  [[overrides.analyzers]]
+  name = "javascript"
+  enabled = false
 
 # Minified vendor bundles are third-party code checked into the marketing site:
 # three of them, tens of thousands of characters each, none of them written here.
