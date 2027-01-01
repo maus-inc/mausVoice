@@ -78,6 +78,7 @@ const {
   closeUpdateDialog,
   installAvailableUpdate,
   installUpdateWhenSafe,
+  openUpdateDialog,
 } = await import("./updater.actions");
 
 const resetState = () => setAppState(structuredClone(INITIAL_APP_STATE), true);
@@ -494,6 +495,28 @@ describe("persistent update lifecycle", () => {
     expect(dialogOpen).toBe(false);
     expect(dismissedUntil).not.toBeNull();
     expect(status).toBe("available");
+  });
+
+  it("reopens a failure with its detail intact", async () => {
+    await seedOffer();
+    setAppState((state) => ({
+      ...state,
+      updater: {
+        ...state.updater,
+        dialogOpen: false,
+        status: "error",
+        errorMessage: "signature verification failed",
+      },
+    }));
+
+    await openUpdateDialog();
+
+    const { dialogOpen, status, errorMessage } = getAppState().updater;
+    expect(dialogOpen).toBe(true);
+    expect(status).toBe("error");
+    // The control is the only way back to the explanation; clearing it here
+    // left the dialog saying that something had failed and nothing more.
+    expect(errorMessage).toBe("signature verification failed");
   });
 
   it("hides the dialog without snoozing once a download has started", async () => {

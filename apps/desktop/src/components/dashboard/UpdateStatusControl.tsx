@@ -21,11 +21,10 @@ const GLYPH_SIZE = 17;
 const RING_RADIUS = (RING_SIZE - RING_STROKE) / 2;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 /**
- * The shortest arc that still reads as "started". A transfer that has reported
- * its first chunk but no length yet would otherwise draw nothing at all, which
- * is indistinguishable from an idle control.
+ * The arc drawn while the total is unknown. It is a quarter turn on a spinning
+ * ring, so it reads as work in progress rather than as a measured fraction.
  */
-const MIN_ARC = RING_CIRCUMFERENCE * 0.08;
+const INDETERMINATE_ARC = RING_CIRCUMFERENCE * 0.25;
 
 const ringSpinKeyframes = {
   from: { transform: "rotate(-90deg)" },
@@ -42,9 +41,11 @@ const glyphSpinKeyframes = {
  * a spinning arc before that.
  *
  * The ring is the size of the control rather than a separate progress bar so
- * the rail keeps one line and the version label never moves. Reduced motion
- * stops the spin and leaves the track, which the label and the tooltip already
- * describe in words.
+ * the rail keeps one line and the version label never moves. The determinate
+ * arc is exactly the reported fraction: a legibility floor would draw a
+ * transfer that has received nothing as if it had, which is the one thing a
+ * progress indicator must not do. Reduced motion stops the spin and leaves the
+ * track, which the label and the tooltip already describe in words.
  */
 const UpdateProgressRing = ({
   progress,
@@ -56,8 +57,8 @@ const UpdateProgressRing = ({
   const dark = useIsDarkMode();
   const reduceMotion = useReducedMotion();
   const arc = indeterminate
-    ? RING_CIRCUMFERENCE * 0.25
-    : Math.max(MIN_ARC, RING_CIRCUMFERENCE * (progress ?? 0));
+    ? INDETERMINATE_ARC
+    : RING_CIRCUMFERENCE * Math.min(1, Math.max(0, progress ?? 0));
 
   return (
     <Box
@@ -115,6 +116,7 @@ const UpdateStatusGlyph = ({
   status: UpdaterStatus;
   progress: number | null;
 }) => {
+  const reduceMotion = useReducedMotion();
   switch (status) {
     case "downloading":
       return (
@@ -134,8 +136,12 @@ const UpdateStatusGlyph = ({
           component="span"
           sx={{
             display: "flex",
-            animation: "updaterGlyphSpin 1.2s linear infinite",
-            "@keyframes updaterGlyphSpin": glyphSpinKeyframes,
+            ...(reduceMotion
+              ? {}
+              : {
+                  animation: "updaterGlyphSpin 1.2s linear infinite",
+                  "@keyframes updaterGlyphSpin": glyphSpinKeyframes,
+                }),
           }}
         >
           <LoaderCircle
@@ -170,6 +176,8 @@ const UpdateStatusGlyph = ({
  */
 export const UpdateStatusControl = () => {
   const intl = useIntl();
+  const dark = useIsDarkMode();
+  const accentColor = dark ? accent.dark.main : accent.light.main;
   const status = useAppStore((state) => state.updater.status);
   const progress = useAppStore((state) => state.updater.downloadProgress);
   const availableVersion = useAppStore(
@@ -177,26 +185,47 @@ export const UpdateStatusControl = () => {
   );
 
   const versionLabel = availableVersion ?? "";
+  // Two states ask the person to act, so they carry the accent; the rest are
+  // in progress or done and let the motion and the label carry the news.
+  const awaitingAction = status === "available" || status === "awaitingInstall";
 
+  // One string serves the tooltip and the accessible name. Every state names
+  // the version it concerns: the rail only shows the installed one, so without
+  // it a person looking at "Download in progress" has no way to tell which
+  // release is moving.
   const label = (() => {
     switch (status) {
       case "downloading":
         return progress == null
-          ? intl.formatMessage({ defaultMessage: "Download in progress" })
+          ? intl.formatMessage(
+              { defaultMessage: "Downloading update, version {version}" },
+              { version: versionLabel },
+            )
           : intl.formatMessage(
-              { defaultMessage: "Downloading update, {percent} percent" },
-              { percent: Math.round(Math.max(0, Math.min(1, progress)) * 100) },
+              {
+                defaultMessage:
+                  "Downloading update, version {version}, {percent} percent",
+              },
+              {
+                version: versionLabel,
+                percent: Math.round(Math.max(0, Math.min(1, progress)) * 100),
+              },
             );
       case "awaitingInstall":
-        return intl.formatMessage({
-          defaultMessage: "Update ready to install",
-        });
+        return intl.formatMessage(
+          { defaultMessage: "Update ready to install, version {version}" },
+          { version: versionLabel },
+        );
       case "installing":
-        return intl.formatMessage({ defaultMessage: "Install in progress" });
+        return intl.formatMessage(
+          { defaultMessage: "Installing update, version {version}" },
+          { version: versionLabel },
+        );
       case "error":
-        return intl.formatMessage({
-          defaultMessage: "Update installation failed",
-        });
+        return intl.formatMessage(
+          { defaultMessage: "Update failed, version {version}" },
+          { version: versionLabel },
+        );
       default:
         return intl.formatMessage(
           { defaultMessage: "Update available, version {version}" },
@@ -215,7 +244,7 @@ export const UpdateStatusControl = () => {
           width: BUTTON_SIZE,
           height: BUTTON_SIZE,
           p: 0,
-          color: "text.secondary",
+          color: awaitingAction ? accentColor : "text.secondary",
           transition: cssTransition("color"),
           "&:hover": { color: "text.primary" },
         }}

@@ -252,7 +252,13 @@ export const openUpdateDialog = async (): Promise<void> => {
   if (!checkingPromise && offerMatchesChannel() && hasAvailableUpdate()) {
     produceAppState((draft) => {
       draft.updater.dialogOpen = true;
-      draft.updater.errorMessage = null;
+      // A failure keeps its detail. Opening the control after a failed
+      // download or install is the only way to read what went wrong, so
+      // clearing it here left the dialog stating that something had failed and
+      // nothing else.
+      if (draft.updater.status !== "error") {
+        draft.updater.errorMessage = null;
+      }
     });
     return;
   }
