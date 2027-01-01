@@ -1226,6 +1226,17 @@ const recoverFromPostProcessFailure = async (
 };
 
 /**
+ * The captured name is the one the speaker picked. Reading the live tone would
+ * attribute the run to whatever holds the id now, after a rename or a release.
+ */
+const resolveToneName = (
+  state: AppState,
+  toneId: Nullable<string>,
+  capturedTone: ToneSnapshot | undefined,
+): Nullable<string> =>
+  capturedTone ? capturedTone.name : (getToneById(state, toneId)?.name ?? null);
+
+/**
  * A named style that is gone must not be swapped for another one. The run
  * reports it and delivers the raw transcript, the way the local path reports a
  * style it cannot apply. A tone read that failed leaves the registry without
@@ -1277,11 +1288,7 @@ const runPostProcessingRequest = async ({
   // Attribution starts here, after the style resolved. Recorded earlier, a
   // deleted style still stamped the provider and key onto a run that never
   // contacted either.
-  // The captured name is the one the speaker picked. Reading the live tone
-  // would attribute the run to whatever holds the id now.
-  const toneName = capturedTone
-    ? capturedTone.name
-    : (getToneById(state, toneId)?.name ?? null);
+  const toneName = resolveToneName(state, toneId, capturedTone);
   beginPostProcessingRequest({
     metadata,
     toneName,
