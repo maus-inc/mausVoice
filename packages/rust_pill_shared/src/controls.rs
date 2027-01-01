@@ -76,7 +76,9 @@ mod tests {
     use super::*;
 
     const PILL: (f64, f64, f64, f64) = (240.0, 100.0, 120.0, 32.0);
-    const SIZE: f64 = 18.0;
+    // The shipped size, not a copy of it, so the case fails if the target
+    // ever shrinks back under the floor the module documents.
+    const SIZE: f64 = CONTROL_SIZE;
 
     fn origins() -> ((f64, f64), (f64, f64)) {
         (
