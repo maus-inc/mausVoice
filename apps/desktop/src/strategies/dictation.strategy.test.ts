@@ -6,6 +6,10 @@ import { getAppState, produceAppState, setAppState } from "../store";
 import type { HandleTranscriptParams } from "../types/strategy.types";
 import { LOCAL_USER_ID } from "../utils/user.utils";
 import { DictationStrategy } from "./dictation.strategy";
+import {
+  OutputDeliveryError,
+  TypingDeliveryError,
+} from "../utils/output-routing.utils";
 
 const {
   invokeMock,
@@ -56,16 +60,35 @@ vi.mock("@tauri-apps/api/core", async (importOriginal) => {
   return { ...actual, invoke: invokeMock };
 });
 
-vi.mock("../utils/output-routing.utils", () => ({
-  routeTranscriptOutput: routeTranscriptOutputMock,
-  resolveInsertionMethod: resolveInsertionMethodMock,
-  appendToDictationBacklog: appendToDictationBacklogMock,
-  claimDictationBacklog: claimDictationBacklogMock,
-  drainDictationBacklog: drainDictationBacklogMock,
-  hasDictationBacklog: hasDictationBacklogMock,
-  releaseDictationBacklog: releaseDictationBacklogMock,
-  ownsDictationBacklog: ownsDictationBacklogMock,
-}));
+vi.mock("../utils/output-routing.utils", () => {
+  class TypingDeliveryError extends Error {
+    constructor(message: string) {
+      super(message);
+      this.name = "TypingDeliveryError";
+    }
+  }
+  class OutputDeliveryError extends Error {
+    readonly cause: unknown;
+
+    constructor(message: string, cause?: unknown) {
+      super(message);
+      this.name = "OutputDeliveryError";
+      this.cause = cause;
+    }
+  }
+  return {
+    TypingDeliveryError,
+    OutputDeliveryError,
+    routeTranscriptOutput: routeTranscriptOutputMock,
+    resolveInsertionMethod: resolveInsertionMethodMock,
+    appendToDictationBacklog: appendToDictationBacklogMock,
+    claimDictationBacklog: claimDictationBacklogMock,
+    drainDictationBacklog: drainDictationBacklogMock,
+    hasDictationBacklog: hasDictationBacklogMock,
+    releaseDictationBacklog: releaseDictationBacklogMock,
+    ownsDictationBacklog: ownsDictationBacklogMock,
+  };
+});
 
 vi.mock("../actions/app.actions", () => ({
   showSnackbar: vi.fn(),
@@ -297,6 +320,39 @@ describe("DictationStrategy backlog lifecycle", () => {
     expect(appendToDictationBacklogMock).not.toHaveBeenCalled();
   });
 
+  it("warns when a remote interim segment never reaches the device", async () => {
+    seedState();
+    const state = getAppState();
+    state.userPrefs = {
+      ...createDefaultPreferences(),
+      userId: LOCAL_USER_ID,
+      realtimeOutputEnabled: true,
+      spokenCommandsEnabled: true,
+      hallucinationFilterEnabled: false,
+      remoteOutputEnabled: true,
+      remoteTargetDeviceId: "device-1",
+    };
+    setAppState(state, true);
+    routeTranscriptOutputMock.mockRejectedValueOnce(
+      new OutputDeliveryError("receiver unreachable"),
+    );
+    const strategy = new DictationStrategy();
+
+    strategy.handleInterimSegment("remote interim");
+    await strategy.whenIdle();
+
+    const result = await strategy.handleTranscript(
+      createHandleTranscriptParams({ rawTranscript: "remote interim" }),
+    );
+
+    // The remote branch bypasses the backlog, so nothing retries the segment
+    // and the final result is the only place the person can learn it is gone.
+    expect(result.deliveryWarnings).toContain(
+      "Some dictated text did not reach the paired device. Check the receiving device for missing text.",
+    );
+    expect(result.postProcessWarnings).toEqual(result.deliveryWarnings);
+  });
+
   it("gives a local interim segment the take's live cancellation answer", async () => {
     seedState();
     setTargetState("editable");
@@ -356,6 +412,110 @@ describe("DictationStrategy backlog lifecycle", () => {
       null,
       expect.any(Object),
     );
+  });
+
+  it("does not queue an interim segment after a typing failure", async () => {
+    const strategy = new DictationStrategy();
+    const routed = deferred<void>();
+    routeTranscriptOutputMock.mockImplementationOnce(async () => {
+      routed.resolve();
+      throw new TypingDeliveryError("could not type character at position 1");
+    });
+
+    strategy.handleInterimSegment("partial");
+    await routed.promise;
+    await Promise.resolve();
+
+    // The failure has to have been observed for the assertion below to mean
+    // anything: the route was attempted once, with this segment's text.
+    expect(routeTranscriptOutputMock).toHaveBeenCalledTimes(1);
+    expect(routeTranscriptOutputMock).toHaveBeenCalledWith(
+      expect.objectContaining({ text: "partial ", isInterim: true }),
+      null,
+      expect.any(Object),
+    );
+    expect(appendToDictationBacklogMock).not.toHaveBeenCalled();
+  });
+
+  it("carries a warning in the final result when streamed typing fails", async () => {
+    const strategy = new DictationStrategy();
+    setTargetState("editable");
+    routeTranscriptOutputMock.mockImplementationOnce(async () => {
+      throw new TypingDeliveryError("could not type character at position 1");
+    });
+
+    strategy.handleInterimSegment("partial words");
+    await strategy.whenIdle();
+
+    const result = await strategy.handleTranscript(
+      createHandleTranscriptParams({ rawTranscript: "partial words" }),
+    );
+
+    expect(result.postProcessWarnings).toContain(
+      "Some dictated text may not have reached the focused field because typing stopped partway. Check the field for missing text.",
+    );
+  });
+
+  it("warns when a paste failure leaves the final backlog undelivered", async () => {
+    const strategy = new DictationStrategy();
+    // A non-editable target parks the segment, so finalize has a backlog to
+    // drain and that drain is the one that fails.
+    setTargetState("not_editable");
+    strategy.handleInterimSegment("hello");
+    await strategy.whenIdle();
+
+    hasDictationBacklogMock.mockReturnValue(true);
+    drainDictationBacklogMock.mockImplementationOnce(async () => {
+      throw new OutputDeliveryError("paste failed");
+    });
+    setTargetState("editable");
+
+    const result = await strategy.handleTranscript(
+      createHandleTranscriptParams({ rawTranscript: "hello" }),
+    );
+
+    expect(result.postProcessWarnings).toContain(
+      "Some dictated text did not reach the focused field because the paste was blocked.",
+    );
+  });
+
+  it("drops the paste warning once a later drain delivers the backlog", async () => {
+    const strategy = new DictationStrategy();
+    setTargetState("editable");
+    hasDictationBacklogMock.mockReturnValue(true);
+    drainDictationBacklogMock.mockImplementationOnce(async () => {
+      throw new OutputDeliveryError("paste failed");
+    });
+
+    strategy.handleInterimSegment("hello");
+    await strategy.whenIdle();
+
+    await strategy.checkAndDrainBacklog();
+
+    const result = await strategy.handleTranscript(
+      createHandleTranscriptParams({ rawTranscript: "hello" }),
+    );
+
+    expect(result.postProcessWarnings).not.toContain(
+      "Some dictated text did not reach the focused field because the paste was blocked.",
+    );
+  });
+
+  it("does not re-queue a drain that failed after typing part of the text", async () => {
+    const strategy = new DictationStrategy();
+    setTargetState("editable");
+    hasDictationBacklogMock.mockReturnValue(true);
+    drainDictationBacklogMock.mockImplementationOnce(async () => {
+      throw new TypingDeliveryError("could not type character at position 2");
+    });
+
+    strategy.handleInterimSegment("partial");
+    // Wait for the serial queue to settle rather than a guessed microtask
+    // count: the assertion must run after `deliverThroughBacklog` has had its
+    // chance to re-queue, or removing the early return would not fail here.
+    await strategy.whenIdle();
+
+    expect(appendToDictationBacklogMock).not.toHaveBeenCalled();
   });
 
   it("serializes the finalize drain with a polled drain (no double delivery)", async () => {
@@ -1453,41 +1613,6 @@ describe("DictationStrategy backlog lifecycle", () => {
     expect(routeTranscriptOutputMock).not.toHaveBeenCalled();
   });
 
-  it("draws no label when the take outlived its own recording", async () => {
-    const { postProcessTranscript } =
-      await import("../actions/transcribe.actions");
-    const { sendPillStageText } = await import("../utils/overlay.utils");
-    vi.mocked(sendPillStageText).mockClear();
-    vi.mocked(postProcessTranscript).mockImplementationOnce((input) => {
-      input.onPolishStart?.();
-      return Promise.resolve({
-        transcript: "polished output",
-        warnings: [],
-        metadata: { postProcessMode: "api" },
-      });
-    });
-
-    const strategy = new DictationStrategy();
-    // The surface marks a take detached when it releases the pill at stop; a
-    // recording may already own the pill by the time the label is drawn.
-    strategy.markDetached();
-    await strategy.handleTranscript({
-      rawTranscript: "um uh er spoken words",
-      toneId: "default",
-      a11yInfo: null,
-      currentApp: null,
-      loadingToken: null,
-      audio: { samples: [], sampleRate: 16_000 },
-      transcriptionMetadata: {},
-      transcriptionWarnings: [],
-    });
-
-    // The pill renders stage text inside its loading presentation, which this
-    // take gave up at stop: a label would be invisible, or worse, land on the
-    // recording that took the pill over.
-    expect(sendPillStageText).not.toHaveBeenCalled();
-  });
-
   it("does not claim the backlog when the take was cancelled before the drain", async () => {
     // The slot is released at cancel time, so the next take can own the buffer
     // while this finalize is still queued. Claiming here would clear that
@@ -1524,8 +1649,8 @@ describe("DictationStrategy backlog lifecycle", () => {
   });
 
   it("stops an interim paste cancelled while the target probe is pending", async () => {
-    // A detached take's generation is frozen until its finalization ends, so a
-    // cancel that lands during the probe cannot be seen by the generation check.
+    // The generation only moves when the take cleans up, so a cancel that lands
+    // during the probe cannot be seen by the generation check.
     const probeStarted = deferred<true>();
     const probeGate = deferred<"editable">();
     invokeMock.mockImplementation((command: string) => {
@@ -1539,7 +1664,6 @@ describe("DictationStrategy backlog lifecycle", () => {
     const strategy = new DictationStrategy();
     let cancelled = false;
     strategy.setCancellationCheck(() => cancelled);
-    strategy.markDetached();
 
     strategy.handleInterimSegment("words the user withdrew");
     await probeStarted.promise;
@@ -1552,9 +1676,9 @@ describe("DictationStrategy backlog lifecycle", () => {
   });
 
   it("does not drain the backlog for a poll cancelled while the probe was pending", async () => {
-    // A detached take keeps its backlog lease and its generation until its
-    // finalize ends, so neither check above can see a cancel that lands during
-    // the probe. Draining then pastes the text the user withdrew.
+    // The take keeps its backlog lease and its generation until its finalize
+    // ends, so neither check above can see a cancel that lands during the probe.
+    // Draining then pastes the text the user withdrew.
     const probeStarted = deferred<true>();
     const probeGate = deferred<"editable">();
     invokeMock.mockImplementation((command: string) => {
@@ -1569,7 +1693,6 @@ describe("DictationStrategy backlog lifecycle", () => {
     const strategy = new DictationStrategy();
     let cancelled = false;
     strategy.setCancellationCheck(() => cancelled);
-    strategy.markDetached();
 
     const polled = strategy.checkAndDrainBacklog();
     await probeStarted.promise;
@@ -1592,22 +1715,20 @@ describe("DictationStrategy backlog lifecycle", () => {
       ),
     );
     const strategy = new DictationStrategy();
-    strategy.markDetached();
 
     await strategy.checkAndDrainBacklog();
 
     expect(drainDictationBacklogMock).toHaveBeenCalledTimes(1);
   });
 
-  it("hands the router the take's cancellation and label rules", async () => {
+  it("hands the router the take's cancellation rule", async () => {
     // The router waits (review, hands-free delay) after the checks this class
-    // makes and writes the Inserting label itself, so both rules have to travel
-    // with the request rather than being re-derived there.
+    // makes, so the rule has to travel with the request rather than being
+    // re-derived there.
     routeTranscriptOutputMock.mockClear();
     const strategy = new DictationStrategy();
     let cancelled = false;
     strategy.setCancellationCheck(() => cancelled);
-    strategy.markDetached();
 
     await strategy.handleTranscript(
       createHandleTranscriptParams({
@@ -1617,9 +1738,7 @@ describe("DictationStrategy backlog lifecycle", () => {
 
     const args = routeTranscriptOutputMock.mock.calls[0]?.[0] as {
       isCancelled?: () => boolean;
-      suppressProgressLabel?: boolean;
     };
-    expect(args.suppressProgressLabel).toBe(true);
     expect(args.isCancelled?.()).toBe(false);
     cancelled = true;
     expect(args.isCancelled?.()).toBe(true);
@@ -1714,9 +1833,9 @@ describe("DictationStrategy backlog lifecycle", () => {
   it("sanitizes the final transcript in the language the take recorded", async () => {
     // Spoken commands are English-only today, so the same words in the same
     // transcript sanitize differently depending on the language. The live
-    // preference is English here and the take recorded Spanish: a detached take
-    // can finish after the user picked the next recording's language, and the
-    // words it holds were transcribed in the one it captured.
+    // preference is English here and the take recorded Spanish: the take can
+    // finish after the user picked the next recording's language, and the words
+    // it holds were transcribed in the one it captured.
     seedState();
     setTargetState("editable");
 

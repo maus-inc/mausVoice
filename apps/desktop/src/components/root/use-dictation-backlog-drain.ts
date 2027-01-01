@@ -20,7 +20,7 @@ const asDictationStrategy = (
  * (no interim segment fires to trigger the drain).
  *
  * Polling ends with the surface: retiring a recording clears `strategyRef`, and
- * the take's own finalize makes one last insertion attempt. A detached take is
+ * the take's own finalize makes one last insertion attempt. A finished take is
  * not polled through the next recording, because the reference now points at
  * the newer take and only that take's leased backlog is its business.
  */

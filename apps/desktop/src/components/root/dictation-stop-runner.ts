@@ -1,21 +1,16 @@
 /**
  * The order a dictation stop runs in.
  *
- * A stop used to be one indivisible unit: capture ended, the transcript was
- * produced, the text was inserted, and only then did the pill go idle and
- * accept the next recording. The user therefore waited for the provider to
- * answer before they could speak again, even though the microphone was free the
- * moment the native stop returned.
- *
- * The split is what this file owns. Capture is the part the user waits for; the
- * take that comes out of it may outlive the pill. The ordering rules are:
+ * The pill is held from the moment the user stops until the transcript has been
+ * inserted, so a second recording cannot overlap the previous take's
+ * transcription, polishing or delivery. The ordering rules are:
  *
  * - the stop gate is held from the first line until the last, so a click on the
  *   pill cannot be admitted while the stop is still tearing down;
- * - a take that may detach hands off only after the gate is open and the idle is
- *   published, so the click the pill invites can be honoured;
- * - a serial take (agent mode, review-before-insert) finishes inside the gate,
- *   exactly as every stop did before the split;
+ * - the take finishes inside the gate: transcription, polishing and insertion
+ *   all complete before the pill goes idle and accepts the next recording;
+ * - database persistence, History and statistics start after delivery and do
+ *   not hold the gate, so the next recording is never waiting on a write;
  * - the gate is released on every path, including a failed capture and a
  *   finalize that throws, because a held gate refuses every later recording.
  *
@@ -26,8 +21,6 @@
 
 /** The part of a captured take this ordering reads. */
 export type DictationStopTake = {
-  /** True when the pill was released before this take is finalized. */
-  detached: boolean;
   /** True when the take owns the recording surface it was captured from. */
   retiresSurface: boolean;
 };
@@ -65,7 +58,7 @@ export type DictationStopDeps<Take extends DictationStopTake, Result> = {
   /** Retire the recording surface the take was captured from. */
   retireSurface: () => void;
   /**
-   * The teardown a serial take does instead of retiring.
+   * The teardown a take that keeps its surface does instead of retiring.
    *
    * Handed whether the take finished: agent mode keeps its session and its
    * conversation refs for the next turn, but a turn that produced nothing --
@@ -74,18 +67,14 @@ export type DictationStopDeps<Take extends DictationStopTake, Result> = {
    * panel is closed.
    */
   retireSerialSurface: (shouldContinue: boolean) => void;
-  /** Finalize the take. For a detached take this is not awaited by the stop. */
+  /** Finalize the take. The stop waits for it before it opens the gate. */
   runTake: (take: Take) => Promise<Result>;
   /** Report the take's outcome once it has one. */
   reportOutcome: (result: Result) => void;
-  /** Record that the take was handed off rather than finalized in the gate. */
-  onDetachedHandoff: () => void;
-  /** Report a detached take that failed after the pill had already moved on. */
-  onDetachedError: (error: unknown) => void;
   /** Report a capture that threw before it produced a take. */
   onCaptureError: (error: unknown) => void;
   /**
-   * Report a detached take whose surface could not be retired.
+   * Report a take whose surface could not be retired.
    *
    * Retirement is bookkeeping the take no longer needs, so its failure is
    * reported and nothing else changes: the gate below still opens and the take
@@ -127,46 +116,15 @@ const closeFailedStop = async <Take extends DictationStopTake, Result>(
 };
 
 /**
- * Hand a detached take off, and let it finish without the pill waiting.
+ * Finish a take inside the gate.
  *
- * The microphone is free and the take owns everything it still needs, so the
- * pill can accept the next recording while this one is transcribed. Retirement
- * runs first, while the gate is held, and the gate opens after it whatever it
- * did: a held gate refuses every later recording, and a skipped idle leaves the
- * pill on loading.
+ * The take owns the pill until its transcript has been inserted, so the stop
+ * waits for it. A finalize that throws still owes the pill the idle the stop
+ * asked for -- it is on loading, and this stop is the only thing that can take
+ * it back -- and it still owes the gate. Both are paid whichever way the take
+ * answered, and the outcome is rethrown afterwards.
  */
-const handOffDetached = <Take extends DictationStopTake, Result>(
-  deps: DictationStopDeps<Take, Result>,
-  take: Take,
-): null => {
-  try {
-    deps.retireSurface();
-  } catch (error) {
-    // A retirement that throws must not take the pill or the take with it.
-    deps.onRetireError(error);
-  } finally {
-    void deps.publishIdle();
-    deps.releaseGate();
-  }
-  deps.onDetachedHandoff();
-  void deps
-    .runTake(take)
-    .then(deps.reportOutcome)
-    .catch((error: unknown) => deps.onDetachedError(error));
-  return null;
-};
-
-/**
- * Finish a serial take inside the gate.
- *
- * Agent mode answers on the pill and keeps its conversation open, and
- * review-before-insert holds the pill by design. Both still finish inside the
- * stop gate, exactly as they did before the split. A finalize that throws still
- * owes the pill the idle the stop asked for -- it is on loading, and this stop is
- * the only thing that can take it back -- and it still owes the gate. Both are
- * paid whichever way the take answered, and the outcome is rethrown afterwards.
- */
-const finishSerialTake = async <
+const finishTake = async <
   Take extends DictationStopTake,
   Result extends DictationStopResult,
 >(
@@ -207,8 +165,8 @@ const finishSerialTake = async <
 /**
  * Run one stop, from the gate hold to the idle it owes the pill.
  *
- * Answers with the take's result when the stop finalized inside the gate, and
- * with `null` when it handed the take off or failed before capturing anything.
+ * Answers with the take's result, or with `null` when the stop failed before it
+ * captured anything.
  */
 export const runDictationStop = async <
   Take extends DictationStopTake,
@@ -225,8 +183,5 @@ export const runDictationStop = async <
     return closeFailedStop(deps, started.message);
   }
 
-  const { take } = started;
-  return take.detached
-    ? handOffDetached(deps, take)
-    : finishSerialTake(deps, take);
+  return finishTake(deps, started.take);
 };

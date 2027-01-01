@@ -1,3 +1,4 @@
+use crate::platform::linux::keystroke::KeystrokeFailure;
 use crate::platform::paste_keybind::{parse_paste_keystroke, PasteKeystroke};
 use enigo::{Enigo, Key, KeyboardControllable};
 use std::process::Command;
@@ -47,21 +48,35 @@ pub fn paste_text(
     text: &str,
     keybind: Option<&str>,
     skip_clipboard_restore: bool,
-) -> Result<(), String> {
-    paste_via_clipboard(text, keybind, skip_clipboard_restore).or_else(|err| {
-        log::warn!("Clipboard paste failed ({err}), falling back to simulated typing");
-        enigo_type_text(text)
-    })
+) -> Result<(), crate::platform::PasteTextError> {
+    match paste_via_clipboard(text, keybind, skip_clipboard_restore) {
+        Ok(()) => Ok(()),
+        // Nothing reached the field, so typing the text cannot duplicate it.
+        Err(crate::platform::PasteTextError::NothingDelivered(err)) => {
+            log::warn!("Clipboard paste failed ({err}), falling back to simulated typing");
+            enigo_type_text(text);
+            Ok(())
+        }
+        // The chord ran and failed, so it may have landed. Typing the same text
+        // after it would deliver it twice, and the caller gets the unconfirmed
+        // outcome instead of a fallback.
+        Err(error) => {
+            log::warn!("Paste keystroke was posted and unconfirmed ({error})");
+            Err(error)
+        }
+    }
 }
 
-fn enigo_type_text(text: &str) -> Result<(), String> {
+/// Types the whole text through enigo. enigo reports no per-character result, so
+/// a return from here is a delivery this path cannot confirm, and the caller
+/// treats it as delivered rather than sending the text a second time.
+fn enigo_type_text(text: &str) {
     let mut enigo = Enigo::new();
     enigo.key_up(Key::Shift);
     enigo.key_up(Key::Control);
     enigo.key_up(Key::Alt);
     thread::sleep(Duration::from_millis(30));
     enigo.key_sequence(text);
-    Ok(())
 }
 
 fn xdotool_available() -> bool {
@@ -72,26 +87,26 @@ fn xdotool_available() -> bool {
         .unwrap_or(false)
 }
 
-fn xdotool_key(combo: &str) -> Result<(), String> {
+fn xdotool_key(combo: &str) -> Result<(), KeystrokeFailure> {
     let output = Command::new("xdotool")
         .arg("key")
         .arg("--clearmodifiers")
         .arg(combo)
         .output()
-        .map_err(|err| format!("xdotool failed: {err}"))?;
+        .map_err(|err| KeystrokeFailure::NotStarted(format!("xdotool failed: {err}")))?;
 
     if output.status.success() {
         Ok(())
     } else {
-        Err(format!(
+        Err(KeystrokeFailure::Unconfirmed(format!(
             "xdotool exited {}: {}",
             output.status,
             String::from_utf8_lossy(&output.stderr)
-        ))
+        )))
     }
 }
 
-fn simulate_paste_keystroke(style: PasteKeystroke) -> Result<(), String> {
+fn simulate_paste_keystroke(style: PasteKeystroke) -> Result<(), KeystrokeFailure> {
     if xdotool_available() {
         let combo = match style {
             PasteKeystroke::CtrlV => "ctrl+v",
@@ -103,7 +118,7 @@ fn simulate_paste_keystroke(style: PasteKeystroke) -> Result<(), String> {
     }
 
     log::info!("xdotool not available, falling back to enigo");
-    enigo_paste_keystroke(style)
+    enigo_paste_keystroke(style).map_err(KeystrokeFailure::NotStarted)
 }
 
 fn enigo_paste_keystroke(style: PasteKeystroke) -> Result<(), String> {
@@ -145,14 +160,17 @@ fn paste_via_clipboard(
     text: &str,
     keybind: Option<&str>,
     skip_clipboard_restore: bool,
-) -> Result<(), String> {
+) -> Result<(), crate::platform::PasteTextError> {
     let style = parse_paste_keystroke(keybind);
-    let mut clipboard =
-        arboard::Clipboard::new().map_err(|err| format!("clipboard unavailable: {err}"))?;
+    let mut clipboard = arboard::Clipboard::new().map_err(|err| {
+        crate::platform::PasteTextError::NothingDelivered(format!("clipboard unavailable: {err}"))
+    })?;
     let previous = crate::platform::SavedClipboard::save(&mut clipboard);
-    clipboard
-        .set_text(text.to_string())
-        .map_err(|err| format!("failed to store clipboard text: {err}"))?;
+    clipboard.set_text(text.to_string()).map_err(|err| {
+        crate::platform::PasteTextError::NothingDelivered(format!(
+            "failed to store clipboard text: {err}"
+        ))
+    })?;
 
     {
         let mut hold = CLIPBOARD_HOLD.lock().unwrap_or_else(|p| p.into_inner());
@@ -161,11 +179,11 @@ fn paste_via_clipboard(
 
     thread::sleep(Duration::from_millis(40));
 
-    simulate_paste_keystroke(style)?;
+    simulate_paste_keystroke(style).map_err(KeystrokeFailure::into_paste_error)?;
 
-    if skip_clipboard_restore {
-        drop(previous);
-    } else {
+    // On the skip path the caller restores the clipboard itself once the
+    // application it pasted into has read it, so this saved copy is dropped.
+    if !skip_clipboard_restore {
         thread::spawn(move || {
             thread::sleep(Duration::from_millis(800));
             let mut hold = CLIPBOARD_HOLD.lock().unwrap_or_else(|p| p.into_inner());

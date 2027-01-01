@@ -990,7 +990,7 @@ describe("createCurrentSegmentGuard", () => {
     expect(handleInterimSegment).not.toHaveBeenCalled();
   });
 
-  it("keeps detached take callbacks alive until its delivery lease closes", () => {
+  it("keeps a take's callbacks alive until its delivery lease closes", () => {
     const handleInterimSegment = vi.fn();
     let deliveryOpen = true;
     const guard = createCurrentSegmentGuard(

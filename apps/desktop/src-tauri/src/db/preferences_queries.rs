@@ -609,29 +609,8 @@ pub async fn compare_set_expansion_flags(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::test_support::migrated_pool;
     use sqlx::sqlite::SqlitePoolOptions;
-
-    async fn migrated_pool() -> SqlitePool {
-        let pool = SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .expect("connect to in-memory database");
-
-        for migration in crate::db::migrations() {
-            sqlx::raw_sql(migration.sql)
-                .execute(&pool)
-                .await
-                .unwrap_or_else(|error| {
-                    panic!(
-                        "apply migration {} ({}): {error}",
-                        migration.version, migration.description
-                    )
-                });
-        }
-
-        pool
-    }
 
     #[tokio::test]
     async fn voice_activation_fields_round_trip_through_storage() {

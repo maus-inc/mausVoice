@@ -46,8 +46,41 @@ export default function HomePage() {
   );
   const { from, to } = useHomeMetricDisplay(currentMetrics, user !== null);
 
+  const header = (
+    <Box
+      sx={{
+        width: "100%",
+        maxWidth: 620,
+        minWidth: 0,
+        mx: "auto",
+        px: 3.5,
+        pb: 3,
+      }}
+    >
+      <Typography variant="h4" sx={{ fontWeight: 500, mb: 0.5 }}>
+        <FormattedMessage
+          defaultMessage="Welcome back, {name}"
+          values={{
+            name: (
+              <span
+                key="user-name"
+                style={{
+                  fontFamily: "var(--font-display)",
+                  fontSize: "0.92em",
+                }}
+              >
+                {userFirstName}
+              </span>
+            ),
+          }}
+        />
+      </Typography>
+      <DictationInstruction use3dKeycaps />
+    </Box>
+  );
+
   return (
-    <DashboardEntryLayout maxWidth="xl">
+    <DashboardEntryLayout maxWidth="xl" header={header}>
       <HomeSideEffects today={today} />
       <Box
         data-testid="home-page-frame"
@@ -61,28 +94,6 @@ export default function HomePage() {
         }}
       >
         <Stack sx={{ minWidth: 0 }}>
-          <Box sx={{ px: 3.5, mb: 3.5 }}>
-            <Typography variant="h4" sx={{ fontWeight: 500, mb: 0.5 }}>
-              <FormattedMessage
-                defaultMessage="Welcome back, {name}"
-                values={{
-                  name: (
-                    <span
-                      key="user-name"
-                      style={{
-                        fontFamily: "var(--font-display)",
-                        fontSize: "0.92em",
-                      }}
-                    >
-                      {userFirstName}
-                    </span>
-                  ),
-                }}
-              />
-            </Typography>
-            <DictationInstruction use3dKeycaps />
-          </Box>
-
           <Box sx={{ px: 3.5, mb: 3, "&:empty": { display: "none" } }}>
             <VoquillMigrationBanner />
           </Box>

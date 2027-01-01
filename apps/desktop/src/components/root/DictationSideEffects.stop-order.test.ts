@@ -144,22 +144,19 @@ describe("idle phase publication", () => {
     expect(idle).toBeGreaterThan(strategyCleanup);
   });
 
-  it("publishes the abort's idle only while the abort still owns the operation", () => {
+  it("publishes the abort's idle only while no take owns the pill", () => {
     // The abort gives up its operation before it waits for `stop_recording`, so a
-    // start can be admitted during that wait -- the gate is not held and no take
-    // is active. Publishing idle afterwards would paint a ready pill over a live
-    // microphone, and the press it invites is refused by the start guard.
+    // start can be admitted during that wait -- the gate is not held. Publishing
+    // idle afterwards would paint a ready pill over a live microphone, and the
+    // press it invites is refused by the start guard. Retirement is not a
+    // hand-off, so the decision reads the active take, not the operation token.
     const body = abortRecordingBody();
-    const capture = body.indexOf(
-      "const operationAtAbort = recordingOperationRef.current;",
+    const guard = body.indexOf(
+      "shouldAbortPublishIdle({ takeActive: hasActiveTakeRef.current })",
     );
     const idle = body.indexOf("await publishIdle()");
-    expect(capture).toBeGreaterThanOrEqual(0);
-    expect(idle).toBeGreaterThan(capture);
-    // The decision itself is `shouldAbortPublishIdle`, whose "stands down when a
-    // newer recording took the pill" case drives it with a newer operation.
-    expect(body).toContain("shouldAbortPublishIdle({");
-    expect(body).toContain("operationAtAbort,");
+    expect(guard).toBeGreaterThanOrEqual(0);
+    expect(idle).toBeGreaterThan(guard);
   });
 
   it("gives back an agent turn that produced nothing", () => {
@@ -184,7 +181,7 @@ describe("idle phase publication", () => {
     // still route through it before it builds anything.
     const allow = bodyBetween(
       "const startupCancelledTake = async (",
-      "const readTakeShape = (",
+      "const readOpeningTakeState = (",
     );
     const wait = allow.indexOf("await pending?.promise");
     const recheck = allow.indexOf("if (isStillLive()) return false;");
@@ -602,7 +599,7 @@ describe("detached finalize", () => {
   });
 
   it("stops delivery when local data is cleared after the take was captured", () => {
-    // A detached take is not aborted by the clear, and the local insert path
+    // A take is not aborted by the clear, and the local insert path
     // types into the focused field without consulting the write gate the remote
     // branch uses. Without this the words the user just erased still land.
     const begin = beginDictationTakeBody();
@@ -706,7 +703,7 @@ describe("detached finalize", () => {
 
   it("keeps the cancel prompt's identity across the stop and not across a start", () => {
     // The prompt is opened before the recording ends and confirmed after it, so
-    // its identity has to survive the stop. Retiring a detached take bumps the
+    // its identity has to survive the stop. Retiring the take bumps the
     // operation token, which is exactly why the prompt does not use it.
     const retire = retireRecordingSurfaceBody();
     expect(retire).not.toContain("utteranceRef");

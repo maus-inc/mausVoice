@@ -71,6 +71,36 @@ pub struct PillSurfaceStatus {
     pub reason: Option<String>,
 }
 
+pub use crate::errors::PasteTextError;
+
+#[cfg(test)]
+mod paste_text_error_tests {
+    use super::PasteTextError;
+
+    #[test]
+    fn a_typing_attempt_that_typed_nothing_stays_retryable() {
+        assert_eq!(
+            PasteTextError::from_typing_attempt(0, "blocked".to_string()),
+            PasteTextError::NothingDelivered("blocked".to_string())
+        );
+    }
+
+    #[test]
+    fn a_typing_attempt_that_landed_a_prefix_reports_partial_typing() {
+        let error = PasteTextError::from_typing_attempt(2, "stopped".to_string());
+
+        assert_eq!(
+            error,
+            PasteTextError::PartialTyping {
+                typed: 2,
+                detail: "stopped".to_string()
+            }
+        );
+        assert!(error.to_string().contains("after 2 characters"));
+        assert_eq!(error.detail(), "stopped");
+    }
+}
+
 pub mod common;
 pub mod event_dispatch;
 pub mod latest_dispatch;

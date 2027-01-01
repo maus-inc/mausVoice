@@ -78,7 +78,18 @@ export type HandleTranscriptResult = {
   transcript: string | null;
   sanitizedTranscript: string | null;
   postProcessMetadata: PostProcessMetadata;
+  /**
+   * Everything worth keeping on the History row, informational notices
+   * included. A glossary truncation or a fallback style belongs here.
+   */
   postProcessWarnings: string[];
+  /**
+   * Text the field or the paired device never took. Kept apart from
+   * `postProcessWarnings` because a notice about styling is not a reason to
+   * tell the person their words went missing, and a warning about missing
+   * words must not wait for the History write to reach them.
+   */
+  deliveryWarnings: string[];
   remoteStatus?: "sent" | "received" | null;
   remoteDeviceId?: string | null;
   historyOwner?: HistoryOwner;

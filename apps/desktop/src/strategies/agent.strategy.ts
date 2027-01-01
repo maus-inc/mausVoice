@@ -84,6 +84,7 @@ export class AgentStrategy extends BaseStrategy {
         sanitizedTranscript: null,
         postProcessMetadata: {},
         postProcessWarnings: [],
+        deliveryWarnings: [],
       };
     }
 
@@ -105,6 +106,7 @@ export class AgentStrategy extends BaseStrategy {
           sanitizedTranscript: null,
           postProcessMetadata: {},
           postProcessWarnings: [],
+          deliveryWarnings: [],
         };
       }
       getLogger().info(
@@ -131,6 +133,7 @@ export class AgentStrategy extends BaseStrategy {
         sanitizedTranscript: null,
         postProcessMetadata: {},
         postProcessWarnings: [],
+        deliveryWarnings: [],
       };
     } catch (error) {
       // "Sending" is cleared only once the draft is saved. A failed save never
@@ -149,6 +152,7 @@ export class AgentStrategy extends BaseStrategy {
         sanitizedTranscript: null,
         postProcessMetadata: {},
         postProcessWarnings: [],
+        deliveryWarnings: [],
       };
     }
   }

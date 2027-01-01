@@ -31,8 +31,10 @@ import {
   drainDictationBacklog,
   hasDictationBacklog,
   ownsDictationBacklog,
+  OutputDeliveryError,
   releaseDictationBacklog,
   resolveInsertionMethod,
+  TypingDeliveryError,
   type RouteTranscriptOutputHooks,
 } from "../utils/output-routing.utils";
 import { createId } from "../utils/id.utils";
@@ -85,6 +87,7 @@ type BulkTranscriptState = {
   sanitizedTranscript: string | null;
   postProcessMetadata: PostProcessMetadata;
   postProcessWarnings: string[];
+  deliveryWarnings: string[];
   remoteStatus: "sent" | null;
   remoteDeviceId: string | null;
   historyOwner: HistoryOwner;
@@ -94,6 +97,23 @@ type BulkTranscriptState = {
 export class DictationStrategy extends BaseStrategy {
   private streamedSegmentCount = 0;
   private streamedProcessedText = "";
+  /**
+   * Set when simulated typing fails partway through a streamed take. The text
+   * that landed is not queued again, so the field may be missing the tail, and
+   * the final result carries a warning so the person can check the field.
+   */
+  private streamedTypingFailed = false;
+  /**
+   * Set when the paste that should have carried streamed text never reached the
+   * field. Nothing landed, so the text is not re-queued, and the final result
+   * warns that the text is missing rather than that it may be partial.
+   */
+  private streamedPasteFailed = false;
+  /**
+   * Set when the paired device rejected a streamed segment. Nothing queues the
+   * segment for retry, so the final result warns that the text never arrived.
+   */
+  private streamedRemoteFailed = false;
   private pasteQueue: Promise<void> = Promise.resolve();
   private currentAppId: string | null = null;
   /** True when the last known paste target was NOT editable, meaning
@@ -112,8 +132,8 @@ export class DictationStrategy extends BaseStrategy {
   /**
    * The language this take was transcribed in, handed over with the transcript.
    *
-   * Sanitization used to read the live preference. A detached take can finish
-   * after the next recording has already changed the language, and the spoken
+   * Sanitization used to read the live preference. The take can finish after
+   * the next recording has already changed the language, and the spoken
    * commands and replacement rules are language-specific: the words in hand
    * were transcribed in the language the take captured.
    */
@@ -130,9 +150,6 @@ export class DictationStrategy extends BaseStrategy {
   private inheritedDelivery: Promise<void> = Promise.resolve();
   /** Live cancellation of the take that owns this strategy. */
   private cancellationCheck?: () => boolean;
-  /** True once the surface released the pill before this take finalized. */
-  private detached = false;
-
   /**
    * What every delivery from this take carries besides its text.
    *
@@ -144,12 +161,9 @@ export class DictationStrategy extends BaseStrategy {
    */
   private get takeRoutingGates(): Pick<
     RouteTranscriptOutputArgs,
-    "isCancelled" | "suppressProgressLabel"
+    "isCancelled"
   > {
-    return {
-      isCancelled: () => this.deliveryCancelled,
-      suppressProgressLabel: this.detached,
-    };
+    return { isCancelled: () => this.deliveryCancelled };
   }
 
   private get routeOutputHooks(): RouteTranscriptOutputHooks {
@@ -187,10 +201,6 @@ export class DictationStrategy extends BaseStrategy {
     this.cancellationCheck = isCancelled;
   }
 
-  markDetached(): void {
-    this.detached = true;
-  }
-
   /** True once the user cancelled the take this strategy belongs to. */
   private get deliveryCancelled(): boolean {
     return this.cancellationCheck?.() === true;
@@ -199,15 +209,11 @@ export class DictationStrategy extends BaseStrategy {
   /**
    * Progress label for the pill.
    *
-   * A detached take draws no label. The pill renders stage text only inside its
-   * loading presentation, and a detached take by definition does not own that
-   * phase: the label would either be invisible or, if the next recording turned
-   * the pill loading, appear on that recording instead. A serial take owns the
-   * pill until it finishes, which is why review-before-insert must keep its
-   * "Polishing" note even though a recording mode is still set.
+   * The take owns the pill from the end of capture until its transcript has
+   * been inserted, which is why review-before-insert keeps its "Polishing" note
+   * even though a recording mode is still set.
    */
   private sendStageLabel(text: string | null): void {
-    if (this.detached) return;
     sendPillStageText(text);
   }
 
@@ -236,23 +242,25 @@ export class DictationStrategy extends BaseStrategy {
 
   /**
    * Drain the accumulated backlog, track the trailing space in
-   * `streamedProcessedText`, and log/recover from any failure.
-   * Returns `true` when text was delivered.
+   * `streamedProcessedText`, and log/recover from any failure. Reports whether
+   * text was delivered and which kind of failure stopped it.
    *
    * This is the single place backlog-drain + trailing-space bookkeeping
-   * happens, so the two callers (checkAndDrainBacklog,
-   * handleInterimSegment) cannot desync or double-space.
+   * happens, so its callers cannot desync or double-space.
    */
-  private async drainBacklogAndAppendSpace(
-    newSegment?: string,
-  ): Promise<boolean> {
-    if (!ownsDictationBacklog(this.takeId)) return false;
-    // Ownership survives a cancellation of a detached take -- the generation and
-    // the backlog lease are not touched until finalization ends -- so the
-    // cancelled poll below would otherwise paste text the user cancelled. The
-    // check is here, at the drain itself, because this is the one path both
-    // callers reach.
-    if (this.deliveryCancelled) return false;
+  private async drainBacklogAndAppendSpace(newSegment?: string): Promise<{
+    delivered: boolean;
+    typingFailed: boolean;
+    pasteFailed: boolean;
+  }> {
+    if (!ownsDictationBacklog(this.takeId))
+      return { delivered: false, typingFailed: false, pasteFailed: false };
+    // Ownership survives a cancellation -- the generation and the backlog lease
+    // are not touched until finalization ends -- so the cancelled poll below
+    // would otherwise paste text the user cancelled. The check is here, at the
+    // drain itself, because this is the one path both callers reach.
+    if (this.deliveryCancelled)
+      return { delivered: false, typingFailed: false, pasteFailed: false };
     try {
       const result = await drainDictationBacklog(
         newSegment,
@@ -270,10 +278,27 @@ export class DictationStrategy extends BaseStrategy {
       if (result.delivered && !newSegment) {
         this.streamedProcessedText += " ";
       }
-      return result.delivered;
+      // A paste failure leaves its whole segment in the backlog, so a drain
+      // that delivered has put that text in the field and the warning about it
+      // is stale. A typing failure keeps its warning, because the characters it
+      // left behind are not in the backlog.
+      if (result.delivered) this.streamedPasteFailed = false;
+      return {
+        delivered: result.delivered,
+        typingFailed: false,
+        pasteFailed: false,
+      };
     } catch (error) {
       getLogger().error(`Backlog drain failed: ${error}`);
-      return false;
+      // A drain that typed part of the text must not be queued again: the
+      // characters that landed would be typed a second time. A paste that never
+      // started leaves the field empty, and the person still needs to know the
+      // text did not arrive.
+      const typingFailed = error instanceof TypingDeliveryError;
+      const pasteFailed = error instanceof OutputDeliveryError;
+      if (typingFailed) this.streamedTypingFailed = true;
+      if (pasteFailed) this.streamedPasteFailed = true;
+      return { delivered: false, typingFailed, pasteFailed };
     }
   }
 
@@ -387,12 +412,27 @@ export class DictationStrategy extends BaseStrategy {
           getLogger().error(
             `Failed to remote-deliver interim segment: ${error}`,
           );
+          // The paired device did not take this segment and nothing queues it
+          // for a later attempt, so the final result has to say the text is
+          // missing rather than let the failure end in the log.
+          this.streamedRemoteFailed = true;
         }
         return;
       }
 
       await this.deliverLocalInterim(text, textToPaste, generation);
     });
+  }
+
+  /**
+   * Resolves once the paste queue and every drain chained onto it have settled.
+   * The stored chain swallows its own errors, so this never rejects. A caller
+   * that needs to know an interim segment's delivery is finished (a test, or a
+   * finalize that must not race the queue) awaits this instead of guessing at
+   * a microtask count.
+   */
+  whenIdle(): Promise<void> {
+    return this.pasteQueue;
   }
 
   private async deliverLocalInterim(
@@ -405,7 +445,7 @@ export class DictationStrategy extends BaseStrategy {
       return;
     }
     // A cancel that landed while the probe was pending has no new session to
-    // change the generation: for a detached take the generation is frozen until
+    // change the generation: it only moves when the take cleans up, after
     // finalization ends, so the check above cannot see it. Typing here would
     // deliver text the user cancelled.
     if (this.deliveryCancelled) return;
@@ -434,8 +474,14 @@ export class DictationStrategy extends BaseStrategy {
     text: string,
     generation: number,
   ): Promise<void> {
-    const delivered = await this.drainBacklogAndAppendSpace(text);
+    const { delivered, typingFailed } =
+      await this.drainBacklogAndAppendSpace(text);
     if (this.sessionGeneration !== generation) return;
+    if (typingFailed) {
+      // The drain may have typed part of this text. Queuing it again would
+      // type the characters that already landed a second time.
+      return;
+    }
     if (!delivered) {
       this.appendToBacklog(text);
       return;
@@ -460,8 +506,8 @@ export class DictationStrategy extends BaseStrategy {
           skipReview: true,
           // A segment can still arrive after the take was cancelled, and the
           // router waits inside the clipboard queue after the checks above. The
-          // generation check cannot see that cancel for a detached take, whose
-          // generation is frozen until its finalize ends.
+          // generation check cannot see that cancel, because the generation only
+          // moves when the take cleans up after its finalize ends.
           ...this.takeRoutingGates,
         },
         null,
@@ -475,6 +521,12 @@ export class DictationStrategy extends BaseStrategy {
       }
     } catch (error) {
       getLogger().error(`Failed to paste interim segment: ${error}`);
+      if (error instanceof TypingDeliveryError) {
+        // The field may hold a partial segment. Queuing the full text would
+        // type the characters that already landed a second time.
+        this.streamedTypingFailed = true;
+        return;
+      }
       this.appendToBacklog(text);
     }
   }
@@ -553,6 +605,39 @@ export class DictationStrategy extends BaseStrategy {
     await sendPillPhase(phase);
   }
 
+  /**
+   * What the person needs to know about text this take never put in the field.
+   * Resolved at finalization so each message follows the active locale.
+   */
+  private deliveryWarnings(): string[] {
+    const warnings: string[] = [];
+    if (this.streamedTypingFailed) {
+      warnings.push(
+        getIntl().formatMessage({
+          defaultMessage:
+            "Some dictated text may not have reached the focused field because typing stopped partway. Check the field for missing text.",
+        }),
+      );
+    }
+    if (this.streamedPasteFailed) {
+      warnings.push(
+        getIntl().formatMessage({
+          defaultMessage:
+            "Some dictated text did not reach the focused field because the paste was blocked.",
+        }),
+      );
+    }
+    if (this.streamedRemoteFailed) {
+      warnings.push(
+        getIntl().formatMessage({
+          defaultMessage:
+            "Some dictated text did not reach the paired device. Check the receiving device for missing text.",
+        }),
+      );
+    }
+    return warnings;
+  }
+
   private async handleFinalStreamedTranscript(
     args: HandleTranscriptParams,
   ): Promise<HandleTranscriptResult> {
@@ -585,12 +670,16 @@ export class DictationStrategy extends BaseStrategy {
       `Streaming dictation complete (${this.streamedSegmentCount} segments)`,
     );
 
+    const deliveryWarnings = this.deliveryWarnings();
     return {
       shouldContinue: false,
       transcript: transcript,
       sanitizedTranscript,
       postProcessMetadata: {},
-      postProcessWarnings: [],
+      // A streamed take has no post-processing step, so every warning it can
+      // raise is about text that never arrived.
+      postProcessWarnings: deliveryWarnings,
+      deliveryWarnings,
       remoteStatus: null,
       remoteDeviceId: null,
     };
@@ -604,6 +693,7 @@ export class DictationStrategy extends BaseStrategy {
       sanitizedTranscript: null,
       postProcessMetadata: {},
       postProcessWarnings: [],
+      deliveryWarnings: [],
       remoteStatus: null,
       remoteDeviceId: null,
       historyOwner: "stop-path",
@@ -646,6 +736,7 @@ export class DictationStrategy extends BaseStrategy {
       sanitizedTranscript: state.sanitizedTranscript,
       postProcessMetadata: state.postProcessMetadata,
       postProcessWarnings: state.postProcessWarnings,
+      deliveryWarnings: state.deliveryWarnings,
       remoteStatus: state.remoteStatus,
       remoteDeviceId: state.remoteStatus ? state.remoteDeviceId : null,
       historyOwner: state.historyOwner,
@@ -751,6 +842,7 @@ export class DictationStrategy extends BaseStrategy {
     errorMessage: string,
   ): void {
     state.postProcessWarnings.push(errorMessage);
+    state.deliveryWarnings.push(errorMessage);
     if (state.pendingPersistence) {
       void state.pendingPersistence.then(({ transcription }) => {
         if (transcription) {
@@ -893,12 +985,9 @@ export class DictationStrategy extends BaseStrategy {
         text: textToPaste,
         mode: "dictation",
         currentAppId: args.currentApp?.id ?? null,
-        // Two reasons to pin the review off. The concurrent row already stores
-        // this exact text, so a review would offer to save a second row. And a
-        // detached take left the stop with review off: reading the live
-        // preference here would open a card for an utterance that is finishing
-        // behind a recording the user has already started.
-        skipReview: concurrentPersistence || this.detached || undefined,
+        // The concurrent row already stores this exact text, so a review would
+        // offer to save a second row.
+        skipReview: concurrentPersistence || undefined,
         ...this.takeRoutingGates,
       },
       args.trace ?? null,
