@@ -41,14 +41,15 @@ import { ModelScale } from "./ModelScale";
 import {
   ACTION_PILL_MIN_WIDTH,
   ACTION_SLOT_WIDTH,
-  catalogueGridTemplate,
   COMPARISON_BREAKPOINT,
+  COMPARISON_HIDDEN,
   CONTROLS_GAP,
   ROW_COLUMN_GAP,
   ROW_MARK_SIZE,
   ROW_PADDING_LEFT,
   ROW_PADDING_RIGHT,
   rowFocusRingSx,
+  rowGridSx,
   SCALE_GAP,
   SIZE_SLOT_WIDTH,
   STATE_SLOT_WIDTH,
@@ -66,6 +67,11 @@ const ROW_HEIGHT = 62;
 const ROW_RADIUS = 21;
 /** The board's 13 px name cap height, which is 18 px of type. */
 const NAME_FONT_SIZE = 18;
+/**
+ * The narrow row gives the name a 90 px column, where an 18 px `SenseVoice`
+ * broke across two lines. A step down keeps every shipped name whole.
+ */
+export const NAME_FONT_SIZE_NARROW = 16;
 /** The percentage inside a transfer pill, sized to the pill's 30 px height. */
 const TRANSFER_PERCENT_FONT_SIZE = 12.5;
 const ACTION_HEIGHT = 30;
@@ -552,7 +558,15 @@ const ModelNameLine = ({
   <Stack
     direction="row"
     useFlexGap
-    sx={{ alignItems: "center", gap: "6px", flexWrap: "nowrap", minWidth: 0 }}
+    sx={{
+      alignItems: "center",
+      gap: "6px",
+      flexWrap: "nowrap",
+      minWidth: 0,
+      // A badge beside the name costs the name more than it can spare once
+      // the comparison columns are gone, so the badges take the line below.
+      [COMPARISON_HIDDEN]: { flexWrap: "wrap", rowGap: "2px" },
+    }}
   >
     <Typography
       component="span"
@@ -565,6 +579,19 @@ const ModelNameLine = ({
         whiteSpace: "nowrap",
         overflow: "hidden",
         textOverflow: "ellipsis",
+        // The narrow row trades the comparison columns for a name column of
+        // about 90 px, where "Whisper…" named six different models at once.
+        // Wrapping at the spaces keeps every model tellable apart, and the
+        // third line is what separates "Large v3" from "Large v3 Turbo".
+        [COMPARISON_HIDDEN]: {
+          flexBasis: "100%",
+          fontSize: NAME_FONT_SIZE_NARROW,
+          display: "-webkit-box",
+          WebkitBoxOrient: "vertical",
+          WebkitLineClamp: 3,
+          whiteSpace: "normal",
+          overflowWrap: "break-word",
+        },
       }}
     >
       {name}
@@ -891,14 +918,7 @@ const ModelRowContent = ({
         display: "grid",
         alignItems: "center",
         columnGap: ROW_COLUMN_GAP,
-        gridTemplateColumns: catalogueGridTemplate(compact),
-        ...(compact
-          ? null
-          : {
-              [COMPARISON_BREAKPOINT]: {
-                gridTemplateColumns: catalogueGridTemplate(false),
-              },
-            }),
+        ...rowGridSx(compact),
       }}
     >
       <Box

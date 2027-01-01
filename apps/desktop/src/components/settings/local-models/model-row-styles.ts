@@ -43,12 +43,40 @@ const CONTROLS_COLUMN_TRACK = `minmax(${CONTROLS_COLUMN_WIDTH}px, auto)`;
 
 /** The row and the header collapse the comparison columns below this width. */
 export const COMPARISON_BREAKPOINT = "@container (min-width: 660px)";
+/**
+ * The same boundary from the other side, where the name has no comparison
+ * columns to share the width with and wraps instead of eliding. `659.98` closes
+ * the rounding gap between the two queries.
+ */
+export const COMPARISON_HIDDEN = "@container (max-width: 659.98px)";
 
-/** The grid a row draws, and the one the header draws above it. */
-export const catalogueGridTemplate = (compact: boolean) =>
-  compact
-    ? `${MARK_TRACK_WIDTH}px minmax(0, 1fr) ${CONTROLS_COLUMN_TRACK}`
-    : `${MARK_TRACK_WIDTH}px minmax(0, 1fr) ${COMPARISON_COLUMN_WIDTH}px ${CONTROLS_COLUMN_TRACK}`;
+/**
+ * The grid a row draws, and the one the header draws above it.
+ *
+ * The comparison track is a separate template rather than a reserved column,
+ * because a track reserved under the breakpoint still bounded the name at zero
+ * and left a narrow row with a mark, a size and an action and no model name.
+ */
+const NARROW_GRID = `${MARK_TRACK_WIDTH}px minmax(0, 1fr) ${CONTROLS_COLUMN_TRACK}`;
+const WIDE_GRID = `${MARK_TRACK_WIDTH}px minmax(0, 1fr) ${COMPARISON_COLUMN_WIDTH}px ${CONTROLS_COLUMN_TRACK}`;
+
+export const catalogueGridTemplate = (withComparison: boolean): string =>
+  withComparison ? WIDE_GRID : NARROW_GRID;
+
+/**
+ * The row's grid across widths: narrow by default, wide only while the
+ * container can draw the bars and their labels.
+ */
+export const rowGridSx = (compact: boolean) => ({
+  gridTemplateColumns: catalogueGridTemplate(false),
+  ...(compact
+    ? null
+    : {
+        [COMPARISON_BREAKPOINT]: {
+          gridTemplateColumns: catalogueGridTemplate(true),
+        },
+      }),
+});
 
 /** The keyboard ring for a catalogue row's controls. */
 export const rowFocusRingSx = {

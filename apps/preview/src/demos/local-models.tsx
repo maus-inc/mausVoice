@@ -331,6 +331,15 @@ export const LocalModelCatalogueDemo = () => (
     </DemoSection>
 
     <DemoSection
+      title="Narrow window"
+      hint="The dialog at 420 px, the width a small window leaves after the margins. The comparison columns drop out, the model name wraps instead of eliding, the count takes its own line, and the size and action stay on the row."
+    >
+      <Box sx={{ width: 420 }}>
+        <CatalogueSurface />
+      </Box>
+    </DemoSection>
+
+    <DemoSection
       title="Onboarding column"
       hint="Compact rows drop the comparative columns and keep the action."
     >

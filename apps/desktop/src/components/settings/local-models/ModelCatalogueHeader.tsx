@@ -9,6 +9,7 @@ import { PackageSearch, X } from "lucide-react";
 import { FormattedMessage, useIntl } from "react-intl";
 import type { LocalSidecarDevice } from "../../../sidecars";
 import type { HardwareSummary } from "../../../utils/model-recommendation.utils";
+import { COMPARISON_HIDDEN } from "./model-row-styles";
 import { HardwareSummary as HardwareSummaryLine } from "./HardwareSummary";
 
 export type ModelCatalogueHeaderProps = {
@@ -59,7 +60,9 @@ export const ModelCatalogueHeader = ({
   const intl = useIntl();
 
   return (
-    <Stack spacing={1.25} sx={{ width: "100%" }}>
+    // The header is its own container so its narrow rules answer to the width
+    // it is drawn at rather than to a row frame it does not sit inside.
+    <Stack spacing={1.25} sx={{ width: "100%", containerType: "inline-size" }}>
       <Stack
         direction="row"
         useFlexGap
@@ -131,7 +134,14 @@ export const ModelCatalogueHeader = ({
       <Stack
         direction="row"
         useFlexGap
-        sx={{ alignItems: "center", gap: 1.5, minWidth: 0 }}
+        sx={{
+          alignItems: "center",
+          gap: 1.5,
+          minWidth: 0,
+          // The count would otherwise take half of a narrow line and break the
+          // machine facts around it, so it moves to a line of its own.
+          [COMPARISON_HIDDEN]: { flexWrap: "wrap" },
+        }}
       >
         <HardwareSummaryLine
           summary={summary}
@@ -153,6 +163,11 @@ export const ModelCatalogueHeader = ({
             ml: "auto",
             pl: 1.5,
             whiteSpace: "nowrap",
+            [COMPARISON_HIDDEN]: {
+              flexBasis: "100%",
+              pl: 0,
+              textAlign: "right",
+            },
           }}
         >
           {matchCount === totalCount ? (

@@ -37,7 +37,7 @@ export const ModelScaleLabels = () => {
         sx={{
           display: "none",
           [COMPARISON_BREAKPOINT]: { display: "grid" },
-          gridTemplateColumns: catalogueGridTemplate(false),
+          gridTemplateColumns: catalogueGridTemplate(true),
           columnGap: ROW_COLUMN_GAP,
           alignItems: "center",
           pl: ROW_PADDING_LEFT,
