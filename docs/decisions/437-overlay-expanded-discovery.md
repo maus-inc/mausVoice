@@ -33,7 +33,7 @@ call site is not an inspected surface.
 | `apps/desktop/src/components/common/StatusTooltip.tsx` | `Tooltip:16` (jsx) |
 | `apps/desktop/src/components/common/ToolParamsTooltip.tsx` | `Popover:63` (jsx) |
 | `apps/desktop/src/components/common/ToolPermissionPrompt.tsx` | `ToolParamsTooltip:111` (jsx) |
-| `apps/desktop/src/components/common/useContextMenu.tsx` | `ContextMenu:388` (jsx) |
+| `apps/desktop/src/components/common/useContextMenu.tsx` | `ContextMenu:383` (jsx) |
 | `apps/desktop/src/components/dashboard/DashboardPage.tsx` | `FeatureReleaseDialog:48` (jsx), `PermissionsDialog:49` (jsx), `TranscriptionDetailsDialog:50` (jsx), `TipToaster:51` (jsx), `DashboardMenu:66` (jsx) |
 | `apps/desktop/src/components/dashboard/FeatureReleaseDialog.tsx` | `Dialog:380` (jsx) |
 | `apps/desktop/src/components/dashboard/PermissionsDialog.tsx` | `Dialog:322` (jsx) |

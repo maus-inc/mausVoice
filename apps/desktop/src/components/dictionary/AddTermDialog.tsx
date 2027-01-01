@@ -413,7 +413,7 @@ const TermSaveFeedback = ({
   destinationValue: string;
   glossaryText: string;
 }) => {
-  const errorRef = useRef<HTMLDivElement>(null);
+  const copyButtonRef = useRef<HTMLButtonElement>(null);
   const intl = useIntl();
   const draftToCopy = isReplacement
     ? `${intl.formatMessage({ defaultMessage: "Original term" })}: ${sourceValue}\n${intl.formatMessage({ defaultMessage: "Replacement term" })}: ${destinationValue}`
@@ -421,8 +421,10 @@ const TermSaveFeedback = ({
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">(
     "idle",
   );
+  // The alert is a live region, so focus belongs on the recovery action rather
+  // than on the announcement that precedes it.
   useEffect(() => {
-    if (active && status === "uncertain") errorRef.current?.focus();
+    if (active && status === "uncertain") copyButtonRef.current?.focus();
   }, [status, active]);
   useEffect(() => {
     setCopyStatus("idle");
@@ -446,19 +448,20 @@ const TermSaveFeedback = ({
   }
   if (status !== "uncertain") return null;
   return (
-    <Alert
-      ref={errorRef}
-      tabIndex={-1}
-      severity="warning"
-      role="alert"
-      action={
+    <Box sx={{ mt: 2 }}>
+      <Box sx={{ display: "flex", alignItems: "flex-start", gap: 1 }}>
+        <Alert severity="warning" sx={{ flex: 1 }}>
+          <FormattedMessage defaultMessage="Some terms may have been added. Copy your text. Check your dictionary; adding them again could create duplicates." />
+        </Alert>
         <Button
+          ref={copyButtonRef}
           size="small"
           color="inherit"
           startIcon={
             copyStatus === "copied" ? <Check size={16} /> : <Copy size={16} />
           }
           onClick={() => void copyDraft()}
+          sx={{ mt: 0.5, flexShrink: 0 }}
         >
           {copyStatus === "copied" ? (
             <FormattedMessage defaultMessage="Copied to clipboard" />
@@ -466,16 +469,13 @@ const TermSaveFeedback = ({
             <FormattedMessage defaultMessage="Copy text" />
           )}
         </Button>
-      }
-      sx={{ mt: 2, alignItems: "flex-start" }}
-    >
-      <FormattedMessage defaultMessage="Some terms may have been added. Copy your text. Check your dictionary; adding them again could create duplicates." />
+      </Box>
       {copyStatus === "failed" && (
         <Typography role="status" variant="body2" sx={{ mt: 0.5 }}>
           <FormattedMessage defaultMessage="Copy failed. Select the text and copy it manually." />
         </Typography>
       )}
-    </Alert>
+    </Box>
   );
 };
 

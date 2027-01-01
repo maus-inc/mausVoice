@@ -37,6 +37,12 @@ vi.mock("../utils/id.utils", () => ({
   createId: () => `id-${(termMocks.nextId += 1)}`,
 }));
 
+const incognito = vi.hoisted(() => ({ allowed: true }));
+
+vi.mock("../utils/incognito.utils", () => ({
+  isPersistenceAllowed: () => incognito.allowed,
+}));
+
 import { createGlossaryTerms, loadDictionary } from "./dictionary.actions";
 import { trackDictionaryMutation } from "../utils/dictionary-mutations";
 import {
@@ -47,6 +53,7 @@ import {
 const persistAs = (term: Term): Promise<Term> => Promise.resolve(term);
 
 const seed = () => {
+  incognito.allowed = true;
   termMocks.nextId = 0;
   vi.clearAllMocks();
   termMocks.setLocalStorageValue.mockImplementation(() => undefined);
@@ -95,6 +102,45 @@ describe("createGlossaryTerms", () => {
     ]);
     expect(sources()).toEqual(["second", "first"]);
     expect(termMocks.warning).toHaveBeenCalledTimes(1);
+  });
+
+  it("writes nothing once private mode ends the persistence decision", async () => {
+    incognito.allowed = false;
+    termMocks.createTerm.mockImplementation(persistAs);
+
+    await expect(
+      createGlossaryTerms(["Ralf"], undefined, { requiresPersistence: true }),
+    ).resolves.toEqual({ created: [], failed: 0 });
+
+    expect(termMocks.createTerm).not.toHaveBeenCalled();
+    expect(sources()).toEqual([]);
+  });
+
+  it("stops the remaining terms when private mode starts mid-write", async () => {
+    termMocks.createTerm.mockImplementation((term: Term) => {
+      incognito.allowed = false;
+      return Promise.resolve(term);
+    });
+
+    const result = await createGlossaryTerms(["first", "second"], undefined, {
+      requiresPersistence: true,
+    });
+
+    expect(result.created).toHaveLength(1);
+    expect(termMocks.createTerm).toHaveBeenCalledTimes(1);
+    expect(sources()).toEqual(["first"]);
+  });
+
+  it("keeps the manual path writing while private mode is on", async () => {
+    incognito.allowed = false;
+    termMocks.createTerm.mockImplementation(persistAs);
+
+    await expect(createGlossaryTerms(["Ralf"])).resolves.toEqual({
+      created: [expect.objectContaining({ id: "id-1", sourceValue: "Ralf" })],
+      failed: 0,
+    });
+
+    expect(termMocks.createTerm).toHaveBeenCalledTimes(1);
   });
 
   it("skips a value that is only whitespace", async () => {

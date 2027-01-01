@@ -528,7 +528,9 @@ describe("edit-watch proposal lifecycle", () => {
     // Accepting it is the same story, and must also let the last one through.
     (createGlossaryTerms as ReturnType<typeof vi.fn>).mockClear();
     await acceptAutoLearnProposal();
-    expect(createGlossaryTerms).toHaveBeenCalledWith(["Zsofiannn"]);
+    expect(createGlossaryTerms).toHaveBeenCalledWith(["Zsofiannn"], undefined, {
+      requiresPersistence: true,
+    });
     await advanceAndPoll(1_500);
     await advanceAndPoll(1_500);
     expect(state.autoLearn.proposal?.term).toBe("Marekkkkkk");
@@ -812,7 +814,9 @@ describe("edit-watch proposal lifecycle", () => {
 
     await acceptAutoLearnProposal();
 
-    expect(createGlossaryTerms).toHaveBeenCalledWith(["Ralf"]);
+    expect(createGlossaryTerms).toHaveBeenCalledWith(["Ralf"], undefined, {
+      requiresPersistence: true,
+    });
     expect(state.autoLearn.proposal).toBeNull();
   });
 
@@ -840,7 +844,9 @@ describe("edit-watch proposal lifecycle", () => {
     // The user clicks Add on a prompt they can still see.
     await acceptAutoLearnProposal();
 
-    expect(createGlossaryTerms).toHaveBeenCalledWith([unique]);
+    expect(createGlossaryTerms).toHaveBeenCalledWith([unique], undefined, {
+      requiresPersistence: true,
+    });
   });
 
   it("does not carry a lapsed term across into a later watch", async () => {

@@ -142,20 +142,74 @@ fn earliest_label(line: &str) -> Option<usize> {
         .min()
 }
 
+/// Tracks how far a JSON-shaped payload that opened on a label line has got.
+/// A transcript can carry any characters, so a payload that is still inside a
+/// string or a nested value can contain a line shaped like a log record. Such a
+/// line is payload text, not a new record: ending the block there would print
+/// the rest of the payload verbatim.
+#[derive(Default)]
+struct JsonPayload {
+    started: bool,
+    depth: i32,
+    in_string: bool,
+    escaped: bool,
+}
+
+impl JsonPayload {
+    fn feed(&mut self, text: &str) {
+        for character in text.chars() {
+            if !self.started {
+                if character.is_whitespace() {
+                    continue;
+                }
+                if character != '{' && character != '[' {
+                    return;
+                }
+                self.started = true;
+            }
+            if self.in_string {
+                if self.escaped {
+                    self.escaped = false;
+                } else if character == '\\' {
+                    self.escaped = true;
+                } else if character == '"' {
+                    self.in_string = false;
+                }
+                continue;
+            }
+            match character {
+                '"' => self.in_string = true,
+                '{' | '[' => self.depth += 1,
+                '}' | ']' => self.depth -= 1,
+                _ => {}
+            }
+        }
+    }
+
+    fn is_open(&self) -> bool {
+        self.started && (self.in_string || self.depth > 0)
+    }
+}
+
 fn redact_labeled_blocks(input: &str) -> String {
     let mut out: Vec<String> = Vec::new();
     let mut in_block = false;
+    let mut payload = JsonPayload::default();
     // Keep CR characters and the final empty segment so benign CRLF/trailing
     // newlines round-trip byte-for-byte. str::lines() intentionally drops both.
     for line in input.split('\n') {
         if let Some(end) = earliest_label(line) {
             out.push(format!("{} [REDACTED]", &line[..end]));
             in_block = true;
+            payload = JsonPayload::default();
+            payload.feed(&line[end..]);
         } else if in_block {
-            if is_log_record_start(line) {
+            if is_log_record_start(line) && !payload.is_open() {
                 in_block = false;
                 out.push(line.to_string());
             } else {
+                payload.feed("\n");
+                payload.feed(line);
                 out.push("[REDACTED]".to_string());
             }
         } else {
@@ -479,11 +533,36 @@ mod tests {
     }
 
     #[test]
-    fn redacts_truncated_received_transcript_preview_until_next_record() {
-        let input = "[2024-01-15][14:30:45.123][DEBUG][webview] [Deepgram] Received transcript: {\"length\": 85, \"preview\": \"private head\nprivate continuation\n[2024-01-15][14:30:46.000][INFO][webview] Safe record";
+    fn redacts_through_a_record_shaped_line_while_a_json_payload_is_open() {
+        let input = "[2024-01-15][14:30:45.123][DEBUG][webview] [Deepgram] Received transcript: {\"length\": 85, \"preview\": \"private head\nprivate continuation\n[2024-01-15][14:30:46.000][INFO][webview] more private text";
         let result = sanitize_log_content(input);
         assert!(!result.contains("private head"));
         assert!(!result.contains("private continuation"));
+        assert!(!result.contains("more private text"));
+    }
+
+    #[test]
+    fn a_forged_record_line_inside_an_open_payload_stays_redacted() {
+        let input = "[2024-01-15][14:30:45.123][DEBUG][webview] Received transcript: {\"preview\": \"secret\n[2024-01-15][14:30:46.000][INFO][webview] still secret\nmore secret";
+        let result = sanitize_log_content(input);
+        assert!(!result.contains("secret"));
+        assert!(!result.contains("still secret"));
+        assert!(!result.contains("more secret"));
+    }
+
+    #[test]
+    fn a_record_after_a_closed_json_payload_is_preserved() {
+        let input = "[2024-01-15][14:30:45.123][DEBUG][webview] Received transcript: {\"preview\": \"secret\"}\n[2024-01-15][14:30:46.000][INFO][webview] Safe record";
+        let result = sanitize_log_content(input);
+        assert!(!result.contains("secret"));
+        assert!(result.contains("Safe record"));
+    }
+
+    #[test]
+    fn a_plain_text_payload_still_ends_at_the_next_record() {
+        let input = "[2024-01-15][14:30:45.123][DEBUG][webview] Meeting transcript: private text\n[2024-01-15][14:30:46.000][INFO][webview] Safe record";
+        let result = sanitize_log_content(input);
+        assert!(!result.contains("private text"));
         assert!(result.contains("Safe record"));
     }
 

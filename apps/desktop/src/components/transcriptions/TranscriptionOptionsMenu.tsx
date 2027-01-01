@@ -597,8 +597,8 @@ const pillChevronButtonSx = (theme: Theme) => ({
   py: 0,
   borderTopLeftRadius: 0,
   borderBottomLeftRadius: 0,
-  borderTopRightRadius: 999,
-  borderBottomRightRadius: 999,
+  borderTopRightRadius: OVERLAY_RADIUS.pill,
+  borderBottomRightRadius: OVERLAY_RADIUS.pill,
   color: inkVar(0.76),
   transition: `${cssTransition("background-color")}, ${cssTransition("color")}`,
   "& > span": {

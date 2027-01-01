@@ -10,7 +10,6 @@ import { createPortal } from "react-dom";
 import { LAYERS } from "../../styles/layers";
 import { ContextMenu, type ContextMenuItem } from "./ContextMenuSurface";
 import {
-  DEFAULT_CONTEXT_MENU_LABEL,
   MENU_OFFSET,
   MENU_MIN_WIDTH,
   MENU_MAX_HEIGHT,
@@ -21,7 +20,7 @@ import {
 interface ContextMenuState {
   position: { left: number; top: number };
   items: ContextMenuItem[];
-  ariaLabel: string;
+  ariaLabel?: string;
   anchor: { clientX: number; clientY: number };
 }
 
@@ -232,11 +231,7 @@ export const useContextMenu = (): UseContextMenuReturn => {
   );
 
   const handleContextMenu = useCallback(
-    (
-      e: MouseEvent,
-      items: ContextMenuItem[],
-      ariaLabel = DEFAULT_CONTEXT_MENU_LABEL,
-    ) => {
+    (e: MouseEvent, items: ContextMenuItem[], ariaLabel?: string) => {
       // Bail before suppressing the native menu: an empty item list means
       // there is nothing to show, so the default context menu should win.
       if (items.length === 0) return;

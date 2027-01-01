@@ -10,6 +10,12 @@ import { theme } from "../../theme";
 
 import { emittedBorderRadius } from "../../../test/helpers/css-cascade";
 
+vi.mock("react-intl", async (importOriginal) => {
+  const { reactIntlMockModule } =
+    await import("../../../test/helpers/react-intl-mock");
+  return reactIntlMockModule(importOriginal);
+});
+
 ensureUiHarness();
 
 it("focuses the context menu without scrolling its page", () => {

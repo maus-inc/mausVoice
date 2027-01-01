@@ -350,7 +350,11 @@ describe("EditWatchSideEffects stale auto-learn click", () => {
         proposalId: liveId ?? "",
       });
     });
-    expect(createGlossaryTerms).toHaveBeenCalledExactlyOnceWith(["Ralf"]);
+    expect(createGlossaryTerms).toHaveBeenCalledExactlyOnceWith(
+      ["Ralf"],
+      undefined,
+      { requiresPersistence: true },
+    );
   });
 
   it("ignores a reject click that names a superseded prompt", async () => {

@@ -402,6 +402,18 @@ export const applyPreviewDialog = (search: string): void => {
   if (!open) return;
   open();
   // The routed scenario can reset the store after first paint, so re-apply once
-  // the route has settled.
-  window.setTimeout(open, 800);
+  // the route has settled. Any pointer or key press means the person is already
+  // using the capture, and closing the dialog is such an interaction, so the
+  // re-apply is cancelled rather than reopening a dialog they just dismissed.
+  const cancel = () => {
+    window.clearTimeout(reapply);
+    window.removeEventListener("pointerdown", cancel, true);
+    window.removeEventListener("keydown", cancel, true);
+  };
+  const reapply = window.setTimeout(() => {
+    cancel();
+    open();
+  }, 800);
+  window.addEventListener("pointerdown", cancel, true);
+  window.addEventListener("keydown", cancel, true);
 };

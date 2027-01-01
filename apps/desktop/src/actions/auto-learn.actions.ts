@@ -49,7 +49,9 @@ const learnTermsFromCorrection = async (
 
   // A rejected insert can have committed before its response was lost. The
   // count is unconfirmed, not proof that those terms were never saved.
-  const { created, failed } = await createGlossaryTerms(learnedTerms, lease);
+  const { created, failed } = await createGlossaryTerms(learnedTerms, lease, {
+    requiresPersistence: true,
+  });
   return {
     learnedTerms: created.map((term) => term.sourceValue),
     failedTerms: failed,

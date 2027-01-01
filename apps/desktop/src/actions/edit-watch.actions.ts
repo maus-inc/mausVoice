@@ -682,7 +682,9 @@ export const acceptAutoLearnProposal = async (): Promise<void> => {
     recentlyLapsedProposal = null;
     // The prompt has been answered; nothing on the pill refers to it now.
     clearVisibleProposalId();
-    await createGlossaryTerms([lapsed.term]);
+    await createGlossaryTerms([lapsed.term], undefined, {
+      requiresPersistence: true,
+    });
     return;
   }
 
@@ -690,7 +692,7 @@ export const acceptAutoLearnProposal = async (): Promise<void> => {
   recentlyLapsedProposal = null;
   clearVisibleProposalId();
   clearAutoLearnProposal();
-  await createGlossaryTerms([term]);
+  await createGlossaryTerms([term], undefined, { requiresPersistence: true });
 };
 
 export const rejectAutoLearnProposal = (): void => {

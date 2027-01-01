@@ -9,12 +9,12 @@ import {
   type Theme,
 } from "@mui/material";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useIntl } from "react-intl";
 import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
 import { LAYERS } from "../../styles/layers";
 import { hairline, premiumSurface } from "../../styles/shadows";
 import { CHROME_MENU_RADIUS } from "./chromeMenu";
 import {
-  DEFAULT_CONTEXT_MENU_LABEL,
   ITEM_HEIGHT,
   MENU_MAX_HEIGHT,
   MENU_MIN_WIDTH,
@@ -119,11 +119,8 @@ const resolveMenuKeyNavigation = (
   }
 };
 
-export const ContextMenu = ({
-  items,
-  ariaLabel = DEFAULT_CONTEXT_MENU_LABEL,
-  sx,
-}: ContextMenuProps) => {
+export const ContextMenu = ({ items, ariaLabel, sx }: ContextMenuProps) => {
+  const intl = useIntl();
   const [activeIndex, setActiveIndex] = useState<number>(-1);
   const [keyboardNavigation, setKeyboardNavigation] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -192,7 +189,9 @@ export const ContextMenu = ({
     <Paper
       ref={menuRef}
       role="menu"
-      aria-label={ariaLabel}
+      aria-label={
+        ariaLabel ?? intl.formatMessage({ defaultMessage: "Context menu" })
+      }
       data-keyboard-navigation={keyboardNavigation}
       tabIndex={-1}
       aria-activedescendant={

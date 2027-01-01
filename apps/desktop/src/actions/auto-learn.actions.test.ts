@@ -296,7 +296,9 @@ describe("saveCorrectedTranscript glossary gate", () => {
 
     const lease = updateTranscription.mock.calls[0]?.[1];
     expect(lease).toBeDefined();
-    expect(createGlossaryTerms).toHaveBeenCalledWith(["Soniya"], lease);
+    expect(createGlossaryTerms).toHaveBeenCalledWith(["Soniya"], lease, {
+      requiresPersistence: true,
+    });
     expect(result.learnedTerms).toEqual(["Soniya"]);
     expect(result.dictionarySuppressed).toBe(false);
   });

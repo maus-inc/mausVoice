@@ -705,7 +705,16 @@ it("retains both replacement fields if saving cannot be confirmed", async () => 
     expect(onClose).not.toHaveBeenCalled();
     expect([source.value, destination.value]).toEqual(["spoken", "written"]);
     expect(source.readOnly && destination.readOnly).toBe(true);
-    expect(dialog.querySelector('[role="alert"]')).toBe(document.activeElement);
+    // The alert is a live region and never takes focus; the recovery action is
+    // what the user needs next.
+    expect(
+      dialog.querySelector('[role="alert"]')!.hasAttribute("tabindex"),
+    ).toBe(false);
+    expect(
+      [...dialog.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Copy text",
+      ),
+    ).toBe(document.activeElement);
     act(() => add.click());
     expect(onAddReplacement).toHaveBeenCalledTimes(1);
   } finally {
@@ -766,7 +775,11 @@ it("keeps focus in the discard confirmation if a pending save fails", async () =
       cancel.click();
       await new Promise((resolve) => setTimeout(resolve, 350));
     });
-    expect(document.activeElement).toBe(dialog.querySelector('[role="alert"]'));
+    expect(
+      [...dialog.querySelectorAll("button")].find(
+        (button) => button.textContent?.trim() === "Copy text",
+      ),
+    ).toBe(document.activeElement);
   } finally {
     act(() => root.unmount());
     host.remove();
