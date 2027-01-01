@@ -15,11 +15,21 @@ export const readLedger = (db) => {
     )
     .get();
   if (!table) return null;
-  return db
+  // A failed migration keeps its row, so counting rows would report a broken
+  // database as migrated. `success` is what separates the two.
+  const row = db
     .prepare(
-      "SELECT COUNT(*) AS applied, COALESCE(MAX(version), 0) AS newest FROM _sqlx_migrations",
+      `SELECT COUNT(*) AS rows,
+              COALESCE(SUM(CASE WHEN success THEN 1 ELSE 0 END), 0) AS applied,
+              COALESCE(MAX(CASE WHEN success THEN version END), 0) AS newest
+         FROM _sqlx_migrations`,
     )
     .get();
+  return {
+    applied: row.applied,
+    newest: row.newest,
+    failed: row.rows - row.applied,
+  };
 };
 
 export const assertMigrated = ({ dbPath = databasePath() } = {}) => {
@@ -29,6 +39,11 @@ export const assertMigrated = ({ dbPath = databasePath() } = {}) => {
     if (ledger === null) {
       throw new Error(
         `No migration ledger at "${dbPath}". The app creates it on first launch, so this database was never opened by the app.`,
+      );
+    }
+    if (ledger.failed > 0) {
+      throw new Error(
+        `The migration ledger at "${dbPath}" records ${ledger.failed} failed migration(s), so the database is only partly migrated.`,
       );
     }
     if (ledger.applied === 0) {

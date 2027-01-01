@@ -22,11 +22,13 @@ export const TITLE_BAR_HEIGHT = 40;
 /**
  * CSS custom property a mounted title bar publishes its height through.
  *
- * MUI portals every dialog to `document.body`, outside the bar's subtree, so
- * the backdrop cannot read this module through the React tree. The bar writes
- * the property on `document.documentElement` while it is mounted and removes
- * it on unmount. Unset means no bar is mounted, which is the welcome and
- * composer windows, so their overlays still cover the whole window.
+ * The invariant is that a dialog is never inside the bar's subtree: MUI portals
+ * it into the content region beside the bar (`appContentContainer`), and into
+ * the body on a window that has no content region. Either way the backdrop
+ * cannot read this module through the React tree, so the bar writes the
+ * property on `document.documentElement` while it is mounted and removes it on
+ * unmount. Unset means no bar is mounted, which is the welcome and composer
+ * windows, so their overlays still cover the whole window.
  */
 export const TITLE_BAR_INSET_VAR = "--maus-title-bar-inset";
 

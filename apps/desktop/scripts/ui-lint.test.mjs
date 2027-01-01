@@ -133,10 +133,25 @@ describe("ui-lint overlay layer guardrails", () => {
     ).toEqual([
       "components/demo.tsx: raw overlay layer 1400, name a rung in styles/layers.ts",
     ]);
-    // `//` is not a comment in CSS, so an unquoted URL keeps its text.
+    // `//` is not a comment in CSS, so an unquoted URL keeps its text and a
+    // layer after it is still read.
     expect(
       scanSourceText("styles/demo.css", ".a { background: url(//cdn/x.png) }"),
     ).toEqual([]);
+    expect(
+      scanSourceText(
+        "styles/demo.css",
+        ".a { background: url(//cdn/x.png); z-index: 1400 }",
+      ),
+    ).toEqual([
+      "styles/demo.css: raw overlay layer 1400, name a rung in styles/layers.ts",
+    ]);
+    // A quote holding a comment opener is a value, not the start of a comment.
+    expect(
+      scanSourceText("styles/demo.css", '.a { content: "/*"; z-index: 1400 }'),
+    ).toEqual([
+      "styles/demo.css: raw overlay layer 1400, name a rung in styles/layers.ts",
+    ]);
     expect(
       scanSourceText(
         "styles/demo.css",
@@ -172,6 +187,57 @@ describe("ui-lint overlay layer guardrails", () => {
     expect(
       scanSourceText("components/demo.tsx", "zIndex: LAYERS.popover"),
     ).toEqual([]);
+  });
+
+  it("reads every numeric form JavaScript accepts", () => {
+    for (const [source, literal] of [
+      ["zIndex: 0x3e8", "0x3e8"],
+      ["zIndex: 0b1111101000", "0b1111101000"],
+      ["zIndex: 0o1750", "0o1750"],
+      ["zIndex: .5e4", ".5e4"],
+      ["zIndex: 5_000", "5_000"],
+    ]) {
+      expect(scanSourceText("components/demo.tsx", source)).toEqual([
+        `components/demo.tsx: raw overlay layer ${literal}, name a rung in styles/layers.ts`,
+      ]);
+    }
+    expect(scanSourceText("components/demo.tsx", "zIndex: 0x3e7")).toEqual([]);
+  });
+
+  it("flags a layer assigned through the style object", () => {
+    expect(
+      scanSourceText("components/demo.tsx", "el.style.zIndex = 1400"),
+    ).toEqual([
+      "components/demo.tsx: raw overlay layer 1400, name a rung in styles/layers.ts",
+    ]);
+    expect(
+      scanSourceText("components/demo.tsx", 'el.style.zIndex = "1400"'),
+    ).toEqual([
+      "components/demo.tsx: raw overlay layer 1400, name a rung in styles/layers.ts",
+    ]);
+    expect(
+      scanSourceText("components/demo.tsx", "el.style.zIndex = LAYERS.popover"),
+    ).toEqual([]);
+    expect(
+      scanSourceText("components/demo.tsx", "if (a.zIndex === 1400) return"),
+    ).toEqual([]);
+  });
+
+  it("ignores a layer spelled out inside a string", () => {
+    expect(
+      scanSourceText("components/demo.tsx", 'const example = "zIndex: 1400";'),
+    ).toEqual([]);
+    expect(
+      scanSourceText("components/demo.tsx", "const example = `z-index: 1400`;"),
+    ).toEqual([]);
+    expect(
+      scanSourceText(
+        "components/demo.tsx",
+        'const example = "zIndex: 1400"; sx={{ zIndex: 1400 }}',
+      ),
+    ).toEqual([
+      "components/demo.tsx: raw overlay layer 1400, name a rung in styles/layers.ts",
+    ]);
   });
 
   it("reads a property name, not a suffix that ends in one", () => {

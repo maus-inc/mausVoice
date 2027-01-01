@@ -118,6 +118,8 @@ closed by a dialog primitive that marks just the content region inert, and that
 a theme-level portal default would move menus and popovers as well. Both were
 wrong. MUI portals to `container` and marks that container's children, so a
 content region that is a sibling of the bar is enough, and giving `MuiPopover`
-the same container keeps the bar exposed when a menu opens from it. Issue #597
-is closed by this change. The keyboard limit above remains, and it belongs to
-modal dialogs rather than to the layering.
+the same container keeps the bar exposed when a menu opens from it. This change
+closes the layering and assistive-technology part of issue #597. The keyboard
+limit above remains open, and it belongs to modal dialogs rather than to the
+layering: MUI's focus trap keeps Tab inside the dialog, so the bar's controls
+are reachable by pointer but not by keyboard while a dialog is open.

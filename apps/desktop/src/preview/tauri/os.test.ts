@@ -9,9 +9,9 @@ const at = (search: string) =>
 describe("preview OS plugin stub", () => {
   afterEach(() => at(""));
 
-  it("answers macOS and Darwin when the query names no platform", () => {
+  it("answers macOS when the query names no platform", () => {
     expect(platform()).toBe("macos");
-    expect(type()).toBe("Darwin");
+    expect(type()).toBe("macos");
     expect(version()).toBe("preview");
     expect(arch()).toBe("x86_64");
   });
@@ -19,15 +19,15 @@ describe("preview OS plugin stub", () => {
   it("answers the platform the query names, so the preview can render any chrome", () => {
     at("?platform=windows");
     expect(platform()).toBe("windows");
-    expect(type()).toBe("Windows_NT");
+    expect(type()).toBe("windows");
 
     at("?platform=linux");
     expect(platform()).toBe("linux");
-    expect(type()).toBe("Linux");
+    expect(type()).toBe("linux");
 
     at("?platform=macos");
     expect(platform()).toBe("macos");
-    expect(type()).toBe("Darwin");
+    expect(type()).toBe("macos");
   });
 
   it("ignores a platform it does not know rather than inventing a chrome", () => {

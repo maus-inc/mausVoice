@@ -12,18 +12,28 @@ name: Test Desktop WebDriver
 # desktop. macOS needs tauri-plugin-wdio-webdriver, which is a separate
 # decision, so this covers Windows only.
 
+# The filter names every input the built binary depends on rather than the bar's
+# own files, because the bar is assembled from the theme, the shared components,
+# the platform helpers and the Rust window setup. A change to any of them can
+# move or break a caption cell, and a narrower filter skips the only real-window
+# check there is.
 on:
   workflow_dispatch:
   pull_request:
     paths:
       - ".github/workflows/test-desktop-webdriver.yml"
       - "apps/desktop/webdriver/**"
-      - "apps/desktop/src/components/root/TitleBar.tsx"
-      - "apps/desktop/src/components/root/titleBarGeometry.ts"
-      - "apps/desktop/src/components/common/PageLayout.tsx"
-      - "apps/desktop/src/styles/layers.ts"
-      - "apps/desktop/src/theme.ts"
-      - "apps/desktop/src-tauri/src/platform/**"
+      - "apps/desktop/src/**"
+      - "apps/desktop/index.html"
+      - "apps/desktop/vite.config.ts"
+      - "apps/desktop/package.json"
+      - "apps/desktop/src-tauri/**"
+      - "packages/**"
+      - "patches/**"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - ".nvmrc"
+      - "rust-toolchain.toml"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -115,7 +125,7 @@ jobs:
         # frontend that the step above produced.
         env:
           TAURI_CONFIG: '{"build":{"devUrl":null},"bundle":{"externalBin":[]}}'
-        run: cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml
+        run: cargo build --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
       - name: Launch once so the database and its migrations exist
         shell: bash
         run: |

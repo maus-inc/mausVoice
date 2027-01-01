@@ -62,16 +62,17 @@ record instead of spending an hour rediscovering the rolling-window behaviour.
 The pause was cleared and the review still did not arrive on request.
 
 The check run for `81b0ce78` reads `completed/skipped` with the title `Review
-paused`, last updated at `21:34:34Z`. A resume request at `22:43:11Z` was answered
-at `22:43:30Z` with "I'll resume automatic reviews for this PR". Three review
-requests followed, at `22:46:32Z`, `23:01:35Z` and `23:10:20Z`, the last one
-containing only the tag. None produced a reply, a review or a new check suite.
+paused`, last updated at `21:34:34Z`. A resume request at `22:43:11Z` was
+acknowledged at `22:43:30Z` with a confirmation that automatic reviews would
+resume for this pull request. Three review requests followed, at `22:46:32Z`,
+`23:01:35Z` and `23:10:20Z`, the last one containing only the tag. None produced a reply, a review or a new check suite.
 Asking GitHub to add the app as a requested reviewer was accepted by the API and
 added nothing, because an app is not a reviewer account.
 
-The silence is the seat, not this branch. No open pull request received a
-CodeRabbit review between `02:28:52Z` on #592 and `23:35Z`, and the refusal this
-record already quotes names 109 review attempts in seven days with an allowance
+The silence is the seat, not this branch. Apart from the `06:10:22Z` review of
+#595 recorded above, no open pull request received a CodeRabbit review between
+`02:28:52Z` on #592 and the last request at `23:10:20Z`, and the refusal this
+record paraphrases names 109 review attempts in seven days against an allowance
 of one review per hour.
 
 The two human actions that lift it are unchanged: enable usage-based reviews in

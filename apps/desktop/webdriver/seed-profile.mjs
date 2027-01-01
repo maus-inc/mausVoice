@@ -14,25 +14,33 @@ export const LOCAL_USER_ID = "local-user-id";
 export const APP_IDENTIFIER = "com.mausinc.desktop";
 export const DB_FILENAME = "mausvoice.db";
 
+// The separator flavour follows the target, not the host, so a POSIX runner can
+// assert the Windows branch against a Windows-shaped path.
+const pathFor = (platform) => (platform === "win32" ? path.win32 : path.posix);
+
 /** Mirrors Tauri's `app_config_dir()` for the three desktop targets. */
 export const configDir = ({
   platform = process.platform,
   env = process.env,
   home = os.homedir(),
 } = {}) => {
+  const p = pathFor(platform);
   if (platform === "win32") {
-    const appData = env.APPDATA ?? path.join(home, "AppData", "Roaming");
-    return path.join(appData, APP_IDENTIFIER);
+    const appData = env.APPDATA ?? p.join(home, "AppData", "Roaming");
+    return p.join(appData, APP_IDENTIFIER);
   }
   if (platform === "darwin") {
-    return path.join(home, "Library", "Application Support", APP_IDENTIFIER);
+    return p.join(home, "Library", "Application Support", APP_IDENTIFIER);
   }
-  const xdg = env.XDG_CONFIG_HOME ?? path.join(home, ".config");
-  return path.join(xdg, APP_IDENTIFIER);
+  const xdg = env.XDG_CONFIG_HOME ?? p.join(home, ".config");
+  return p.join(xdg, APP_IDENTIFIER);
 };
 
-export const databasePath = (options) =>
-  path.join(configDir(options), DB_FILENAME);
+export const databasePath = (options = {}) =>
+  pathFor(options.platform ?? process.platform).join(
+    configDir(options),
+    DB_FILENAME,
+  );
 
 // A fresh database is built from the consolidated schema, so a column that an
 // older migration added may not exist here. Only `onboarded` is written, and

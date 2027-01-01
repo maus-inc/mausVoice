@@ -171,13 +171,14 @@ export function scanLocaleCatalog(localeLabel, messages) {
 
 // The key and the value are each optionally quoted, because `zIndex: "1400"`,
 // `"zIndex": 1400` and `"z-index": "1400"` all reach the DOM as a raw layer.
-// The value is a whole numeric literal, so `1_400` and `1e3` are read at their
-// value rather than skipped for not being a run of digits.
-const NUMERIC_LITERAL = String.raw`\d[\d_]*(?:\.\d[\d_]*)?(?:e[+-]?\d+)?`;
+// The value is a whole numeric literal, so `1_400`, `1e3`, `0x3e8` and `.5e4`
+// are read at their value rather than skipped for not being a run of digits.
+// `=` covers `el.style.zIndex = 1400`, which reaches the DOM the same way.
+const NUMERIC_LITERAL = String.raw`(?:0[xX][\da-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|(?:\d[\d_]*(?:\.[\d_]*)?|\.[\d_]+)(?:e[+-]?\d+)?)`;
 const RAW_OVERLAY_LAYER = new RegExp(
   // The leading guard keeps a longer identifier such as `maxZIndex` from
   // matching, because its property name is not `zIndex`.
-  String.raw`(?<![\w$])["']?z-?index["']?\s*:\s*["']?(${NUMERIC_LITERAL})`,
+  String.raw`(?<![\w$])["']?z-?index["']?\s*(?::|=(?!=))\s*["']?(${NUMERIC_LITERAL})`,
   "gi",
 );
 const LEGACY_BLUE = /#1b8af8|#3198ff|#1a7cd4|#2787e6/i;
@@ -210,8 +211,13 @@ function scanLegacyBlues(rel, text) {
 // the file that explains the rule. Mask comment ranges before they run, using
 // the ranges the parser attaches to nodes, which keeps a `/*` inside a regex
 // literal or a string from being read as a comment. Offsets are preserved so a
-// finding still points at the line it came from. CSS has no `//` form, so only
-// its block comments are masked and an unquoted URL keeps its text.
+// finding still points at the line it came from.
+//
+// A string that spells a layer out is inert, so its contents are masked too,
+// unless it is the value of a `zIndex` property, where the string reaches the
+// DOM as the layer itself. CSS has no `//` form, so only its block comments are
+// masked, and a quote inside one of those is skipped so a value such as
+// `content: "/*"` cannot blank the rest of the file.
 function maskComments(rel, text) {
   const masked = text.split("");
   const mask = (ranges) => {
@@ -220,8 +226,25 @@ function maskComments(rel, text) {
     }
   };
   if (extname(rel) === ".css") {
-    for (const match of text.matchAll(/\/\*[\s\S]*?\*\//g)) {
-      mask([{ pos: match.index, end: match.index + match[0].length }]);
+    let i = 0;
+    while (i < text.length) {
+      const char = text[i];
+      if (char === '"' || char === "'") {
+        i += 1;
+        while (i < text.length && text[i] !== char) {
+          i += text[i] === "\\" ? 2 : 1;
+        }
+        i += 1;
+        continue;
+      }
+      if (char === "/" && text[i + 1] === "*") {
+        const close = text.indexOf("*/", i + 2);
+        const end = close === -1 ? text.length : close + 2;
+        mask([{ pos: i, end }]);
+        i = end;
+        continue;
+      }
+      i += 1;
     }
     return masked.join("");
   }
@@ -250,6 +273,23 @@ function maskComments(rel, text) {
     }
   };
   visit(sourceFile);
+
+  const maskInertLayerExample = (node) => {
+    const isStringLike =
+      node.kind === ts.SyntaxKind.StringLiteral ||
+      node.kind === ts.SyntaxKind.NoSubstitutionTemplateLiteral ||
+      node.kind === ts.SyntaxKind.TemplateExpression;
+    if (isStringLike && /\bz-?index\s*[:=]/i.test(node.getText(sourceFile))) {
+      const parent = node.parent;
+      const isLayerValue =
+        parent?.kind === ts.SyntaxKind.PropertyAssignment &&
+        /^["']?z-?index["']?$/i.test(parent.name.getText(sourceFile));
+      if (!isLayerValue)
+        mask([{ pos: node.getStart(sourceFile), end: node.getEnd() }]);
+    }
+    ts.forEachChild(node, maskInertLayerExample);
+  };
+  maskInertLayerExample(sourceFile);
   return masked.join("");
 }
 

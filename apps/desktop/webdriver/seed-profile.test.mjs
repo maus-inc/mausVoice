@@ -10,7 +10,17 @@ import { configDir, databasePath, seedProfile } from "./seed-profile.mjs";
 
 const created = [];
 
-const tempDb = ({ ledger = true, profiles = true, rows = 2 } = {}) => {
+// The ledger the app writes has gaps, because migrations are retired and folded,
+// and its newest version sits well above its row count. These are versions the
+// repository registers, kept short enough to read.
+const REGISTERED_VERSIONS = [1, 2, 3, 4, 5, 69, 70, 89, 99, 100, 101, 106];
+
+const tempDb = ({
+  ledger = true,
+  profiles = true,
+  versions = REGISTERED_VERSIONS,
+  failed = [],
+} = {}) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mausvoice-seed-"));
   created.push(dir);
   const dbPath = path.join(dir, "mausvoice.db");
@@ -21,9 +31,20 @@ const tempDb = ({ ledger = true, profiles = true, rows = 2 } = {}) => {
     );
   }
   if (ledger) {
-    db.exec("CREATE TABLE _sqlx_migrations (version INTEGER PRIMARY KEY)");
-    for (let version = 1; version <= rows; version += 1) {
-      db.exec(`INSERT INTO _sqlx_migrations VALUES (${version})`);
+    db.exec(
+      "CREATE TABLE _sqlx_migrations (version BIGINT PRIMARY KEY, description TEXT NOT NULL, installed_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP, success BOOLEAN NOT NULL, checksum BLOB NOT NULL, execution_time BIGINT NOT NULL)",
+    );
+    const insert = db.prepare(
+      "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) VALUES (?, ?, ?, ?, ?)",
+    );
+    for (const version of versions) {
+      insert.run(
+        version,
+        `migration ${version}`,
+        failed.includes(version) ? 0 : 1,
+        new Uint8Array([0]),
+        0,
+      );
     }
   }
   db.close();
@@ -45,7 +66,20 @@ describe("configDir", () => {
         home: "C:\\Users\\dev",
       }),
     ).toBe(
-      path.join("C:\\Users\\dev\\AppData\\Roaming", "com.mausinc.desktop"),
+      path.win32.join(
+        "C:\\Users\\dev\\AppData\\Roaming",
+        "com.mausinc.desktop",
+      ),
+    );
+    expect(
+      configDir({ platform: "win32", env: {}, home: "C:\\Users\\dev" }),
+    ).toBe(
+      path.win32.join(
+        "C:\\Users\\dev",
+        "AppData",
+        "Roaming",
+        "com.mausinc.desktop",
+      ),
     );
     expect(configDir({ platform: "darwin", env: {}, home: "/Users/dev" })).toBe(
       path.join(
@@ -109,10 +143,17 @@ describe("seedProfile", () => {
 
 describe("assertMigrated", () => {
   it("reports the ledger a completed first launch wrote", () => {
-    expect(assertMigrated({ dbPath: tempDb({ rows: 88 }) })).toEqual({
-      applied: 88,
-      newest: 88,
+    expect(assertMigrated({ dbPath: tempDb() })).toEqual({
+      applied: REGISTERED_VERSIONS.length,
+      newest: 106,
+      failed: 0,
     });
+  });
+
+  it("fails when a migration row records a failure", () => {
+    expect(() => assertMigrated({ dbPath: tempDb({ failed: [106] }) })).toThrow(
+      /records 1 failed migration/,
+    );
   });
 
   it("fails when the app was stopped before it created the ledger", () => {
@@ -122,7 +163,7 @@ describe("assertMigrated", () => {
   });
 
   it("fails when the ledger exists but records no migration", () => {
-    expect(() => assertMigrated({ dbPath: tempDb({ rows: 0 }) })).toThrow(
+    expect(() => assertMigrated({ dbPath: tempDb({ versions: [] }) })).toThrow(
       /is empty/,
     );
   });

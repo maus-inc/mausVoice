@@ -191,8 +191,85 @@ const dismissOpenDialog = async (): Promise<void> => {
   );
 };
 
+const isDialogOpen = (): Promise<boolean> =>
+  browser.execute(() => document.querySelector('[role="dialog"]') !== null);
+
+/**
+ * Opens the profile dialog from the bar unless one is already up. The dialog
+ * is the surface every test below measures against, so the trigger, the wait
+ * and its timeout live here rather than in each test.
+ */
+const openProfileDialog = async (context: Mocha.Context): Promise<void> => {
+  if (await isDialogOpen()) return;
+  const trigger = await profileTrigger(context);
+  await trigger.click();
+  await browser.waitUntil(isDialogOpen, {
+    timeout: BAR_LOAD,
+    timeoutMsg: "the profile dialog did not open",
+  });
+};
+
+/**
+ * Presses a caption cell through a pointer action at its own centre. The cell
+ * is drawn by the renderer over an undecorated window, so a DOM click would
+ * pass even if the native hit test no longer reached it.
+ */
+const clickCaptionCell = async (label: string): Promise<void> => {
+  const cell = await browser.$(`button[aria-label="${label}"]`);
+  await cell.waitForDisplayed({ timeout: BAR_LOAD });
+  const { x, y } = await cell.getLocation();
+  const { width, height } = await cell.getSize();
+  await browser
+    .action("pointer")
+    .move({
+      x: Math.round(x + width / 2),
+      y: Math.round(y + height / 2),
+    })
+    .down()
+    .up()
+    .perform();
+};
+
+type DialogGeometry = {
+  barHeight: number;
+  rootPointerEvents: string | null;
+  paperPointerEvents: string | null;
+  backdropTop: number | null;
+  probes: boolean[];
+};
+
+/** Reads the bar, the dimming and the modal surface out of the live window. */
+const readDialogGeometry = (): Promise<DialogGeometry | null> =>
+  browser.execute(() => {
+    const bar = document.querySelector("[data-focused]");
+    const modalRoot = document.querySelector(".MuiDialog-root");
+    const backdrop = document.querySelector(".MuiBackdrop-root");
+    if (!(bar instanceof HTMLElement)) return null;
+    const barRect = bar.getBoundingClientRect();
+    const probeY = Math.round(barRect.top + barRect.height / 2);
+    const probes = [0.1, 0.3, 0.5, 0.7, 0.9].map((fraction) => {
+      const hit = document.elementFromPoint(
+        Math.round(barRect.left + barRect.width * fraction),
+        probeY,
+      );
+      return hit !== null && bar.contains(hit);
+    });
+    const paper = document.querySelector(".MuiDialog-paper");
+    return {
+      barHeight: Math.round(barRect.height),
+      rootPointerEvents: modalRoot
+        ? getComputedStyle(modalRoot).pointerEvents
+        : null,
+      paperPointerEvents: paper ? getComputedStyle(paper).pointerEvents : null,
+      backdropTop: backdrop
+        ? Math.round(backdrop.getBoundingClientRect().top)
+        : null,
+      probes,
+    };
+  });
+
 describe("native window chrome", () => {
-  before(async () => {
+  before(async function (this: Mocha.Context) {
     try {
       await browser.waitUntil(async () => (await readBar()).captions >= 0, {
         timeout: BAR_LOAD,
@@ -206,6 +283,14 @@ describe("native window chrome", () => {
       const text = await browser
         .execute(() => document.body?.innerText.slice(0, 200) ?? "")
         .catch(() => "unreadable");
+      // The documented local opt-out has to reach the hook, because the hook
+      // fails before any test can skip.
+      if (process.env.WDIO_ALLOW_UNONBOARDED === "1") {
+        console.log(
+          `no title bar and WDIO_ALLOW_UNONBOARDED=1: url=${url} text=${JSON.stringify(text)}`,
+        );
+        this.skip();
+      }
       throw new Error(
         `${(error as Error).message}: url=${url} text=${JSON.stringify(text)}`,
       );
@@ -248,47 +333,9 @@ describe("native window chrome", () => {
    */
   it("keeps the bar above an open dialog and takes its clicks", async function (this: Mocha.Context) {
     await dismissOpenDialog();
+    await openProfileDialog(this);
 
-    const trigger = await profileTrigger(this);
-    await trigger.click();
-    await browser.waitUntil(
-      () =>
-        browser.execute(
-          () => document.querySelector('[role="dialog"]') !== null,
-        ),
-      { timeout: BAR_LOAD, timeoutMsg: "the profile dialog did not open" },
-    );
-
-    const geometry = await browser.execute(() => {
-      const bar = document.querySelector("[data-focused]");
-      const modalRoot = document.querySelector(".MuiDialog-root");
-      const backdrop = document.querySelector(".MuiBackdrop-root");
-      if (!(bar instanceof HTMLElement)) return null;
-      const barRect = bar.getBoundingClientRect();
-      const probeY = Math.round(barRect.top + barRect.height / 2);
-      const probes = [0.1, 0.3, 0.5, 0.7, 0.9].map((fraction) => {
-        const hit = document.elementFromPoint(
-          Math.round(barRect.left + barRect.width * fraction),
-          probeY,
-        );
-        return hit !== null && bar.contains(hit);
-      });
-      return {
-        barHeight: Math.round(barRect.height),
-        rootPointerEvents: modalRoot
-          ? getComputedStyle(modalRoot).pointerEvents
-          : null,
-        paperPointerEvents: (() => {
-          const paper = document.querySelector(".MuiDialog-paper");
-          return paper ? getComputedStyle(paper).pointerEvents : null;
-        })(),
-        backdropTop: backdrop
-          ? Math.round(backdrop.getBoundingClientRect().top)
-          : null,
-        probes,
-        viewport: window.innerHeight,
-      };
-    });
+    const geometry = await readDialogGeometry();
     expect(geometry).not.toBeNull();
     if (geometry === null) return;
 
@@ -302,9 +349,6 @@ describe("native window chrome", () => {
     // menus that open from it.
     expect(geometry.rootPointerEvents).toBe("none");
     expect(geometry.paperPointerEvents).toBe("auto");
-
-    const isDialogOpen = () =>
-      browser.execute(() => document.querySelector('[role="dialog"]') !== null);
 
     const bar = await browser.$("[data-focused]");
     await bar.click();
@@ -350,6 +394,73 @@ describe("native window chrome", () => {
   });
 
   /**
+   * The contract has to hold at more than one window size, because the bar
+   * height is what the backdrop inset and the probes are measured against. A
+   * smaller window is where a hard-coded height would show up.
+   */
+  it("keeps the inset correct at a smaller window size", async function (this: Mocha.Context) {
+    await dismissOpenDialog();
+    await openProfileDialog(this);
+    const original = await browser.getWindowRect();
+    const small = {
+      width: Math.max(Math.round(original.width * 0.7), 900),
+      height: Math.max(Math.round(original.height * 0.7), 600),
+    };
+    try {
+      await browser.setWindowRect(
+        original.x,
+        original.y,
+        small.width,
+        small.height,
+      );
+      await browser.pause(400);
+      const geometry = await readDialogGeometry();
+      expect(geometry).not.toBeNull();
+      if (geometry === null) return;
+      expect(geometry.probes).toEqual([true, true, true, true, true]);
+      expect(geometry.backdropTop).toBe(geometry.barHeight);
+    } finally {
+      await browser.setWindowRect(
+        original.x,
+        original.y,
+        original.width,
+        original.height,
+      );
+    }
+  });
+
+  /**
+   * Dismissal and focus are part of the contract in issue 594. Escape has to
+   * close the dialog, and the trigger that opened it has to take focus back, or
+   * a keyboard user is dropped at the top of the document.
+   */
+  it("closes on Escape and returns focus to the trigger", async function (this: Mocha.Context) {
+    await dismissOpenDialog();
+    const trigger = await profileTrigger(this);
+    await trigger.click();
+    await browser.waitUntil(isDialogOpen, {
+      timeout: BAR_LOAD,
+      timeoutMsg: "the profile dialog did not open",
+    });
+
+    await browser.keys(["Escape"]);
+    await browser.waitUntil(async () => !(await isDialogOpen()), {
+      timeout: 5_000,
+      timeoutMsg: "Escape did not close the dialog",
+    });
+
+    const focused = await browser.execute(() => {
+      const active = document.activeElement;
+      return active instanceof HTMLElement
+        ? (active.getAttribute("aria-label") ??
+            active.textContent?.trim().slice(0, 40) ??
+            null)
+        : null;
+    });
+    expect(focused).toContain("Edit profile");
+  });
+
+  /**
    * The issue asks for the window commands to keep working while a dialog is
    * open, not just for the bar to stay clickable. On Windows the bar draws the
    * caption cells, so this drives the real window and reads the native rect
@@ -365,29 +476,21 @@ describe("native window chrome", () => {
       this.skip();
     }
 
-    const isDialogOpen = () =>
-      browser.execute(() => document.querySelector('[role="dialog"]') !== null);
-
-    if (!(await isDialogOpen())) {
-      const trigger = await profileTrigger(this);
-      await trigger.click();
-      await browser.waitUntil(() => isDialogOpen(), {
-        timeout: BAR_LOAD,
-        timeoutMsg: "the profile dialog did not open",
-      });
-    }
+    await openProfileDialog(this);
 
     const restore = await browser.$('button[aria-label="Restore"]');
     if (await restore.isExisting()) {
       // A previous run left the window maximized. Start from the restored
       // state so the assertion below measures the transition.
-      await restore.click();
+      await clickCaptionCell("Restore");
       await browser.pause(500);
     }
 
     const before = await browser.getWindowRect();
-    const maximize = await browser.$('button[aria-label="Maximize"]');
-    await maximize.click();
+    // A pointer action at the cell's own coordinates, not a DOM click, so the
+    // window's hit test decides where the press lands. A transparent caption
+    // child that stopped answering would fail here and pass a DOM click.
+    await clickCaptionCell("Maximize");
 
     await browser.waitUntil(
       async () => {
@@ -406,7 +509,7 @@ describe("native window chrome", () => {
     );
     const survivedMaximize = await isDialogOpen();
 
-    await browser.$('button[aria-label="Restore"]').click();
+    await clickCaptionCell("Restore");
     await browser.waitUntil(
       async () => {
         const rect = await browser.getWindowRect();
@@ -428,7 +531,7 @@ describe("native window chrome", () => {
     ).toBe(true);
   });
 
-  it("asks the Linux window manager for a frame instead of drawing one", async () => {
+  it("asks the Linux window manager for a frame instead of drawing one", () => {
     if (process.platform !== "linux") {
       // Windows and macOS run the undecorated branch by config, which the
       // caption-cell assertion above already distinguishes.
