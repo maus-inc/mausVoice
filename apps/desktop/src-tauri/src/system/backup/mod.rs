@@ -793,8 +793,15 @@ impl Drop for StagingDir {
 
 /// A crash can leave a decrypted payload behind. Backup operations are
 /// serialized, so every child of the app-owned staging folder is stale.
+///
+/// The same crash can also leave the staged database copy beside the live
+/// database, named for the process that died. Nothing else in a later launch
+/// matches that name, so startup collects it here.
 pub fn cleanup_stale_staging(app: &tauri::AppHandle) {
     use tauri::Manager;
+    if let Ok(db_path) = crate::system::paths::database_path(app) {
+        restore::cleanup_stale_install_copies(&db_path);
+    }
     let Ok(app_data) = app.path().app_data_dir() else {
         return;
     };

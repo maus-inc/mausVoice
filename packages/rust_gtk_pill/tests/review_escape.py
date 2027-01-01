@@ -14,7 +14,12 @@ from Xlib import X, XK, display
 from Xlib.ext import xtest
 
 
-def check(pill, screen):
+def stdout_events(pill):
+    """The pill's stdout as a queue, so a read always has a deadline.
+
+    A blocking `readline()` cannot be interrupted, so a pill that stalls before
+    its first line would hang the harness instead of failing it.
+    """
     events = Queue()
 
     def read_stdout():
@@ -23,6 +28,11 @@ def check(pill, screen):
         events.put(None)
 
     Thread(target=read_stdout, daemon=True).start()
+    return events
+
+
+def check(pill, screen):
+    events = stdout_events(pill)
 
     def send(kind, **fields):
         print(json.dumps({"type": kind, **fields}), file=pill.stdin, flush=True)
@@ -143,7 +153,12 @@ def check_exits_when_stdin_closes(binary, config):
         text=True, encoding="utf-8", env=env,
     ) as child:
         try:
-            first = child.stdout.readline()
+            try:
+                first = stdout_events(child).get(timeout=6)
+            except Empty:
+                raise AssertionError(
+                    "the pill must report on stdout before stdin closes"
+                ) from None
             assert first, "the pill must report on stdout before stdin closes"
             child.stdin.close()
             assert child.wait(timeout=5) == 0, "the pill must exit on stdin EOF"

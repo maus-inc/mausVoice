@@ -1166,6 +1166,10 @@ fn move_if_exists(source: &Path, destination: &Path, absent_marker: &Path) -> Ba
 
 const DATABASE_SIDECAR_SUFFIXES: [&str; 3] = ["-journal", "-wal", "-shm"];
 
+/// The staged install copy sits beside the live database, so a rename into place
+/// stays inside one filesystem.
+const RESTORE_INSTALL_PREFIX: &str = ".restore-install-";
+
 fn remove_database_sidecar(path: &Path, suffix: &str) -> BackupResult<()> {
     let mut os = path.as_os_str().to_os_string();
     os.push(suffix);
@@ -1207,10 +1211,39 @@ async fn install_staged_database(db_path: &Path, staged_db: &Path) -> BackupResu
     let parent = db_path
         .parent()
         .ok_or_else(|| BackupError::Io("The database path has no parent folder.".to_string()))?;
-    let staged = parent.join(format!(".restore-install-{}.tmp", std::process::id()));
+    let staged = parent.join(format!(
+        "{RESTORE_INSTALL_PREFIX}{}.tmp",
+        std::process::id()
+    ));
     let outcome = stage_and_swap_database(db_path, staged_db, &staged).await;
     let _ = tokio::fs::remove_file(&staged).await;
     outcome
+}
+
+/// Collect the install copies an earlier process left behind.
+///
+/// The staged copy is named for the process that created it, so the removal at
+/// the end of `install_staged_database` is the only code that ever collects it.
+/// A process that exits mid-install leaves a complete copy of the profile
+/// database beside the live one, and no later launch would ever match that
+/// name. Startup removes them; the live database and its sidecars do not carry
+/// the prefix and are never touched.
+pub(crate) fn cleanup_stale_install_copies(db_path: &Path) {
+    let Some(parent) = db_path.parent() else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if name.starts_with(RESTORE_INSTALL_PREFIX) && name.ends_with(".tmp") {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 async fn stage_and_swap_database(
@@ -1814,6 +1847,66 @@ mod tests {
         assert!(
             leftovers.is_empty(),
             "the staged temp must be cleaned up, found {leftovers:?}"
+        );
+    }
+
+    /// An interrupted install leaves the staged copy beside the live database
+    /// under the dead process's name, so nothing later would collect it. Startup
+    /// removes those copies and leaves the live database and its sidecars alone.
+    #[test]
+    fn startup_removes_a_leftover_install_copy_and_keeps_the_live_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("profile.sqlite");
+        std::fs::write(&db_path, b"live database").unwrap();
+        let wal = dir.path().join("profile.sqlite-wal");
+        std::fs::write(&wal, b"live wal").unwrap();
+        let leftover = dir.path().join(".restore-install-99999.tmp");
+        std::fs::write(&leftover, b"stale copy").unwrap();
+
+        cleanup_stale_install_copies(&db_path);
+
+        assert!(
+            !leftover.exists(),
+            "the leftover install copy must be removed at startup"
+        );
+        assert_eq!(
+            std::fs::read(&db_path).unwrap(),
+            b"live database",
+            "the live database must survive the sweep"
+        );
+        assert_eq!(
+            std::fs::read(&wal).unwrap(),
+            b"live wal",
+            "the live sidecars must survive the sweep"
+        );
+    }
+
+    /// A failed staged install must not fail the next one. The leftover from the
+    /// earlier process carries a different name, and the next install has to
+    /// succeed without tripping over it.
+    #[tokio::test]
+    async fn a_leftover_install_copy_does_not_fail_the_next_install() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("profile.sqlite");
+        let pool = crate::db::open::open_app_database_strict(&db_path)
+            .await
+            .unwrap();
+        pool.close().await;
+        std::fs::write(dir.path().join(".restore-install-99999.tmp"), b"stale").unwrap();
+        let staged = dir.path().join("staged.sqlite");
+        let staged_pool = crate::db::open::open_app_database_strict(&staged)
+            .await
+            .unwrap();
+        staged_pool.close().await;
+
+        install_staged_database(&db_path, &staged)
+            .await
+            .expect("a leftover copy must not block the next install");
+
+        assert!(db_path.is_file(), "the live database must be installed");
+        assert!(
+            dir.path().join(".restore-install-99999.tmp").exists(),
+            "the sweep is a startup step, so an install leaves the older copy for it"
         );
     }
 

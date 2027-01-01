@@ -592,14 +592,22 @@ fn kwriteconfig_cmd() -> &'static str {
 /// claims the name with `create_new`. A shared name would let the second sync
 /// truncate the first one's temp file, and the first rename would then install
 /// the other's bytes or fail on a missing temp.
+///
+/// The rename replaces the directory entry, so the entry it replaces is
+/// resolved first. A shortcut file symlinked into a dotfiles repository keeps
+/// its link and the linked file receives the new bytes, and the replacement
+/// carries the mode the destination already had, so a private file does not
+/// become readable by the temp file's default mode.
 fn write_atomically(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
-    let parent = path.parent().ok_or_else(|| {
+    let target = resolve_write_target(path);
+    let parent = target.parent().ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has no parent")
     })?;
-    let file_name = path.file_name().ok_or_else(|| {
+    let file_name = target.file_name().ok_or_else(|| {
         std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has no file name")
     })?;
+    let existing_mode = fs::metadata(&target).ok().map(|meta| meta.permissions());
     let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -616,12 +624,27 @@ fn write_atomically(path: &Path, contents: &[u8]) -> std::io::Result<()> {
             .open(&temp)?;
         file.write_all(contents)?;
         file.sync_all()?;
-        fs::rename(&temp, path)
+        if let Some(permissions) = existing_mode {
+            file.set_permissions(permissions)?;
+        }
+        fs::rename(&temp, &target)
     })();
     if result.is_err() {
         let _ = fs::remove_file(&temp);
     }
     result
+}
+
+/// The entry a write replaces. A symlink is followed to the file it names so the
+/// link survives the rename, and a dangling link or a missing path is written
+/// where the caller asked.
+fn resolve_write_target(path: &Path) -> PathBuf {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+        }
+        _ => path.to_path_buf(),
+    }
 }
 
 /// Run a configuration tool and turn a non-zero exit into an error.
@@ -1141,6 +1164,53 @@ mod compositor_config_tests {
             .join("com.system76.CosmicSettings.Shortcuts")
             .join("v1")
             .join("custom")
+    }
+
+    /// A private shortcut file must stay private. The temp file is created with
+    /// the process umask applied, so installing it would widen a `0600` file to
+    /// the umask default, and narrow a `0644` one under a restrictive umask.
+    /// Asserting both directions catches the bug whatever the ambient umask is.
+    #[test]
+    fn atomic_write_keeps_the_destination_mode() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = ScratchDir::new();
+        for mode in [0o600, 0o644] {
+            let target = root.path().join(format!("config-{mode:o}"));
+            fs::write(&target, "old").unwrap();
+            fs::set_permissions(&target, fs::Permissions::from_mode(mode)).unwrap();
+
+            write_atomically(&target, b"new").unwrap();
+
+            assert_eq!(fs::read_to_string(&target).unwrap(), "new");
+            let installed = fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+            assert_eq!(
+                installed, mode,
+                "the replacement must keep mode {mode:o}, found {installed:o}"
+            );
+        }
+    }
+
+    /// A shortcut file symlinked into a dotfiles repository is replaced through
+    /// its target. A rename over the link would leave the linked file stale and
+    /// the user's real config unchanged.
+    #[test]
+    fn atomic_write_follows_a_symlink_to_its_target() {
+        let root = ScratchDir::new();
+        let target = root.path().join("dotfiles-config");
+        fs::write(&target, "old").unwrap();
+        let link = root.path().join("config");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+
+        write_atomically(&link, b"new").unwrap();
+
+        let meta = fs::symlink_metadata(&link).unwrap();
+        assert!(
+            meta.file_type().is_symlink(),
+            "the link must survive the write"
+        );
+        assert_eq!(fs::read_to_string(&target).unwrap(), "new");
+        assert_eq!(fs::read_to_string(&link).unwrap(), "new");
     }
 
     #[test]

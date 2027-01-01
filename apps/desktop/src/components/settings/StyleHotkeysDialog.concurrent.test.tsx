@@ -129,7 +129,19 @@ it("locks style shortcut edits and dismissals while replacing, then allows a fai
 });
 
 it("keeps the dialog open for a retry when the native sync fails after the save", async () => {
-  mocks.replace.mockReset().mockResolvedValue([]);
+  // The repo replacement runs the same guard the native check does: the rows the
+  // caller expects must still be the stored ones, or the save is rejected as
+  // changed elsewhere. A retry that resends the pre-save snapshot trips it.
+  let stored: unknown[] = [];
+  mocks.replace
+    .mockReset()
+    .mockImplementation((_prefix, next, _lease, expected) => {
+      if (JSON.stringify(expected ?? []) !== JSON.stringify(stored)) {
+        return Promise.reject(new Error("STYLE_HOTKEYS_CHANGED"));
+      }
+      stored = next;
+      return Promise.resolve(next);
+    });
   mocks.sync
     .mockReset()
     .mockRejectedValueOnce(new Error("sync failed"))
@@ -172,6 +184,11 @@ it("keeps the dialog open for a retry when the native sync fails after the save"
       "hotkey",
     );
     act(() => hotkey.focus());
+    act(() => {
+      produceAppState((draft) => {
+        draft.keysHeld = ["MetaLeft", "KeyK"];
+      });
+    });
     await act(async () => {
       button("Save").click();
     });
@@ -185,6 +202,10 @@ it("keeps the dialog open for a retry when the native sync fails after the save"
     await act(async () => {
       button("Save").click();
     });
+    // The retry carries the committed rows, not the snapshot from before the
+    // first save, so the native guard accepts it instead of reporting a conflict.
+    expect(mocks.replace).toHaveBeenCalledTimes(2);
+    expect(mocks.replace.mock.calls[1][3]).toEqual(stored);
     expect(mocks.sync).toHaveBeenCalledTimes(2);
     expect(getAppState().settings.styleHotkeysDialogOpen).toBe(false);
   } finally {
