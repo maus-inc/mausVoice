@@ -237,68 +237,6 @@ const readFieldText = async (): Promise<string | null> => {
 };
 
 /**
- * Records the sample as the baseline when it is the first one that can be
- * trusted, and keeps looking for a later paste.
- *
- * A read taken before the dictation lands is indistinguishable from one taken
- * straight after it by containment alone, so the sample is only latched once
- * the field is seen to hold the dictated text, and a later sample holding more
- * copies of it than the latched one means the capture raced the paste and the
- * baseline moves to that later read. Without the second rule, dictating the
- * same sentence into the same field twice latches the pre-paste text, and the
- * correction to the second copy is then read as an edit to unrelated text and
- * never learned.
- *
- * A failed read is expected rather than fatal: the native command rejects on a
- * timeout, which is the normal outcome while the target app is busy inserting.
- * The capture spends its remaining attempts instead of ending early, because
- * the settled-poll fallback cannot cover the same gap. It only sees samples
- * from at least one poll after the field went quiet, by which time a fast
- * correction has already replaced the dictation.
- *
- * The passes recurse rather than loop over an await: each one is separated from
- * the last by a fixed interval, and a timer that measured the target app after
- * it settled has no reason to be measured twice at once.
- */
-const watchIsInactive = (snapshot: WatchSnapshot): boolean =>
-  activeWatch !== snapshot || stopWatchForPrivateMode();
-
-const latchBaseline = (snapshot: WatchSnapshot, fieldText: string): void => {
-  const occurrences = countDictationOccurrences(snapshot.text, fieldText);
-  const isNewerPaste =
-    !snapshot.baselineText || occurrences > snapshot.baselineOccurrences;
-  if (occurrences === 0 || !isNewerPaste) return;
-  snapshot.baselineText = fieldText;
-  snapshot.baselineOccurrences = occurrences;
-};
-
-const captureOnce = async (snapshot: WatchSnapshot): Promise<void> => {
-  try {
-    const fieldText = await readFieldText();
-    if (watchIsInactive(snapshot)) return;
-    if (fieldText) latchBaseline(snapshot, fieldText);
-  } catch (error) {
-    stopWatchForPrivateMode();
-    getLogger().warning(`Edit watch baseline capture failed: ${error}`);
-  }
-};
-
-const captureBaseline = async (
-  snapshot: WatchSnapshot,
-  attemptsLeft = BASELINE_CAPTURE_ATTEMPTS,
-): Promise<void> => {
-  if (watchIsInactive(snapshot)) {
-    return;
-  }
-  await captureOnce(snapshot);
-
-  await delayed(BASELINE_CAPTURE_INTERVAL_MS);
-  if (attemptsLeft > 1) {
-    await captureBaseline(snapshot, attemptsLeft - 1);
-  }
-};
-
-/**
  * The id of the proposal the on-screen prompt belongs to, or null when no
  * prompt of ours is showing.
  *
@@ -373,6 +311,69 @@ const stopWatchForPrivateMode = (): boolean => {
   clearAutoLearnProposal();
   dismissSupersededProposal();
   return true;
+};
+
+/** True once this watch no longer owns the field, so its samples stop counting. */
+const watchIsInactive = (snapshot: WatchSnapshot): boolean =>
+  activeWatch !== snapshot || stopWatchForPrivateMode();
+
+/**
+ * Records the sample as the baseline when it is the first one that can be
+ * trusted, and keeps looking for a later paste.
+ *
+ * A read taken before the dictation lands is indistinguishable from one taken
+ * straight after it by containment alone, so the sample is only latched once
+ * the field is seen to hold the dictated text, and a later sample holding more
+ * copies of it than the latched one means the capture raced the paste and the
+ * baseline moves to that later read. Without the second rule, dictating the
+ * same sentence into the same field twice latches the pre-paste text, and the
+ * correction to the second copy is then read as an edit to unrelated text and
+ * never learned.
+ *
+ * A failed read is expected rather than fatal: the native command rejects on a
+ * timeout, which is the normal outcome while the target app is busy inserting.
+ * The capture spends its remaining attempts instead of ending early, because
+ * the settled-poll fallback cannot cover the same gap. It only sees samples
+ * from at least one poll after the field went quiet, by which time a fast
+ * correction has already replaced the dictation.
+ *
+ * The passes recurse rather than loop over an await: each one is separated from
+ * the last by a fixed interval, and a timer that measured the target app after
+ * it settled has no reason to be measured twice at once.
+ */
+const latchBaseline = (snapshot: WatchSnapshot, fieldText: string): void => {
+  const occurrences = countDictationOccurrences(snapshot.text, fieldText);
+  const isNewerPaste =
+    !snapshot.baselineText || occurrences > snapshot.baselineOccurrences;
+  if (occurrences === 0 || !isNewerPaste) return;
+  snapshot.baselineText = fieldText;
+  snapshot.baselineOccurrences = occurrences;
+};
+
+const captureOnce = async (snapshot: WatchSnapshot): Promise<void> => {
+  try {
+    const fieldText = await readFieldText();
+    if (watchIsInactive(snapshot)) return;
+    if (fieldText) latchBaseline(snapshot, fieldText);
+  } catch (error) {
+    stopWatchForPrivateMode();
+    getLogger().warning(`Edit watch baseline capture failed: ${error}`);
+  }
+};
+
+const captureBaseline = async (
+  snapshot: WatchSnapshot,
+  attemptsLeft = BASELINE_CAPTURE_ATTEMPTS,
+): Promise<void> => {
+  if (watchIsInactive(snapshot)) {
+    return;
+  }
+  await captureOnce(snapshot);
+
+  await delayed(BASELINE_CAPTURE_INTERVAL_MS);
+  if (attemptsLeft > 1) {
+    await captureBaseline(snapshot, attemptsLeft - 1);
+  }
 };
 
 /**

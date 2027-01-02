@@ -300,9 +300,9 @@ describe("dictionary list reads during writes", () => {
           }),
       )
       .mockImplementation(async () => [saved]);
-    termMocks.createTerm.mockImplementation(async (term: Term) => {
+    termMocks.createTerm.mockImplementation((term: Term) => {
       saved = term;
-      return term;
+      return Promise.resolve(term);
     });
     const loading = loadDictionary();
     await vi.waitFor(() =>

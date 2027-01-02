@@ -306,14 +306,12 @@ describe("saveCorrectedTranscript glossary gate", () => {
   it("suppresses the glossary when a privacy mode is enabled during the history write", async () => {
     seed();
     getMyUserPreferences.mockReturnValue({ autoLearnDictionaryEnabled: true });
-    updateTranscription.mockImplementationOnce(
-      async (payload: Transcription) => {
-        const prefs = createDefaultPreferences();
-        prefs.incognitoModeEnabled = true;
-        setAppState({ ...getAppState(), userPrefs: prefs }, true);
-        return payload;
-      },
-    );
+    updateTranscription.mockImplementationOnce((payload: Transcription) => {
+      const prefs = createDefaultPreferences();
+      prefs.incognitoModeEnabled = true;
+      setAppState({ ...getAppState(), userPrefs: prefs }, true);
+      return Promise.resolve(payload);
+    });
 
     const result = await saveCorrectedTranscript({
       transcriptionId: "tx",
