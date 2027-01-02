@@ -91,7 +91,14 @@ fn paste_via_clipboard(text: &str, skip_clipboard_restore: bool) -> Result<(), P
         let mut clipboard = arboard::Clipboard::new().map_err(|err| {
             PasteTextError::NothingDelivered(format!("clipboard unavailable: {err}"))
         })?;
-        let previous = crate::platform::SavedClipboard::save(&mut clipboard);
+        let restore = if skip_clipboard_restore {
+            None
+        } else {
+            Some(
+                crate::platform::CLIPBOARD_RESTORE
+                    .begin(|| crate::platform::SavedClipboard::save(&mut clipboard)),
+            )
+        };
         clipboard
             .set_text(trimmed_text.to_string())
             .map_err(|err| {
@@ -102,10 +109,14 @@ fn paste_via_clipboard(text: &str, skip_clipboard_restore: bool) -> Result<(), P
         // Nothing has been posted yet, so a chord that cannot be built is a miss.
         simulate_cmd_v().map_err(PasteTextError::NothingDelivered)?;
 
-        if !skip_clipboard_restore {
+        if let Some(generation) = restore {
             thread::spawn(move || {
                 thread::sleep(Duration::from_millis(800));
-                previous.restore();
+                if let Some(previous) =
+                    crate::platform::CLIPBOARD_RESTORE.take_if_current(generation)
+                {
+                    previous.restore();
+                }
             });
         }
     }

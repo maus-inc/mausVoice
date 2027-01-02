@@ -5226,6 +5226,8 @@ async fn capture_handoff_reads_the_committed_local_preference() {
         .connect("sqlite::memory:")
         .await
         .unwrap();
+    // Narrower than the migrated schema on purpose: the read under test selects
+    // these three columns and nothing else.
     sqlx::query("CREATE TABLE user_preferences (user_id TEXT, keep_microphone_ready INTEGER, microphone_linger_ms INTEGER)")
         .execute(&pool).await.unwrap();
     assert_eq!(
@@ -12472,6 +12474,9 @@ mod tests {
         let pool = sqlx::SqlitePool::connect("sqlite::memory:")
             .await
             .expect("in-memory pool must open");
+        // Narrower than the migrated schema on purpose: the batch under test
+        // writes these three columns, and a wider fixture would add columns no
+        // assertion reaches.
         sqlx::query(
             "CREATE TABLE transcriptions (
                 id TEXT PRIMARY KEY,

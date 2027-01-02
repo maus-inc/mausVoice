@@ -87,37 +87,22 @@ pub async fn delete_conversation(pool: SqlitePool, id: &str) -> Result<(), sqlx:
 #[cfg(test)]
 mod tests {
     use super::delete_conversation;
-    use crate::db::test_support::in_memory_pool;
+    use crate::db::test_support::migrated_pool;
     use sqlx::SqlitePool;
 
     async fn conversation_pool() -> SqlitePool {
-        let pool = in_memory_pool().await;
+        let pool = migrated_pool().await;
         sqlx::query(
-            "CREATE TABLE conversations (id TEXT PRIMARY KEY, title TEXT, updated_at TEXT)",
+            "INSERT INTO conversations (id, title, created_at, updated_at)
+             VALUES ('c1', 't', 1, 1)",
         )
         .execute(&pool)
         .await
-        .expect("create conversations");
-        sqlx::query(
-            "CREATE TABLE chat_messages (
-                id TEXT PRIMARY KEY,
-                conversation_id TEXT NOT NULL,
-                body TEXT,
-                created_at TEXT,
-                FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
-            )",
-        )
-        .execute(&pool)
-        .await
-        .expect("create chat_messages");
-        sqlx::query("INSERT INTO conversations (id, title, updated_at) VALUES ('c1', 't', 'now')")
-            .execute(&pool)
-            .await
-            .expect("insert conversation");
+        .expect("insert conversation");
         for id in ["m1", "m2", "m3"] {
             sqlx::query(
-                "INSERT INTO chat_messages (id, conversation_id, body, created_at)
-                 VALUES (?1, 'c1', 'body', 'now')",
+                "INSERT INTO chat_messages (id, conversation_id, role, content, created_at)
+                 VALUES (?1, 'c1', 'user', 'body', 1)",
             )
             .bind(id)
             .execute(&pool)

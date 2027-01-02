@@ -409,6 +409,132 @@ pub fn release_clipboard_hold() {
     }
 }
 
+/// The clipboard value a paste burst restores, shared by every platform.
+///
+/// Each paste path saved whatever the clipboard held when it started and put it
+/// back 800 ms later, from its own thread. Two pastes inside that window lost
+/// the user's clipboard: the second paste saved the first paste's text, so the
+/// first thread put the original back too early and the second thread then put
+/// the first paste's text back after it. The clipboard ended up holding text
+/// nobody had copied.
+///
+/// A burst now shares one saved value and one generation. The first paste to
+/// start saves the clipboard; later pastes reuse that saved value and take a
+/// newer generation, and only the newest generation may restore. The value that
+/// goes back is what the clipboard held before the burst began.
+pub struct ClipboardRestoreSlot {
+    inner: std::sync::Mutex<ClipboardRestoreState>,
+}
+
+#[derive(Default)]
+struct ClipboardRestoreState {
+    generation: u64,
+    saved: Option<SavedClipboard>,
+}
+
+impl ClipboardRestoreSlot {
+    pub const fn new() -> Self {
+        Self {
+            inner: std::sync::Mutex::new(ClipboardRestoreState {
+                generation: 0,
+                saved: None,
+            }),
+        }
+    }
+
+    /// Join the current burst, or start one, and return this paste's generation.
+    ///
+    /// `read_current` runs only when no restore is pending, so a paste inside a
+    /// burst never records paste text as the value to restore.
+    pub fn begin(&self, read_current: impl FnOnce() -> SavedClipboard) -> u64 {
+        let mut state = self.lock();
+        let saved = state.saved.take().unwrap_or_else(read_current);
+        state.generation += 1;
+        state.saved = Some(saved);
+        state.generation
+    }
+
+    /// Take the saved value when this paste is still the newest in its burst.
+    pub fn take_if_current(&self, generation: u64) -> Option<SavedClipboard> {
+        let mut state = self.lock();
+        if state.generation != generation {
+            return None;
+        }
+        state.saved.take()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, ClipboardRestoreState> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+impl Default for ClipboardRestoreSlot {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+pub static CLIPBOARD_RESTORE: ClipboardRestoreSlot = ClipboardRestoreSlot::new();
+
+#[cfg(test)]
+mod clipboard_restore_slot_tests {
+    use super::{ClipboardRestoreSlot, SavedClipboard};
+
+    fn text(value: &str) -> SavedClipboard {
+        SavedClipboard::Text(value.to_string())
+    }
+
+    fn saved(slot: &ClipboardRestoreSlot, generation: u64) -> Option<String> {
+        match slot.take_if_current(generation) {
+            Some(SavedClipboard::Text(value)) => Some(value),
+            Some(_) => panic!("expected text"),
+            None => None,
+        }
+    }
+
+    #[test]
+    fn a_paste_inside_a_burst_keeps_the_value_saved_before_it() {
+        let slot = ClipboardRestoreSlot::new();
+        let first = slot.begin(|| text("original"));
+        let second = slot.begin(|| text("first paste"));
+        assert_ne!(first, second);
+        assert_eq!(
+            saved(&slot, first),
+            None,
+            "the superseded paste restores nothing"
+        );
+        assert_eq!(saved(&slot, second), Some("original".to_string()));
+    }
+
+    #[test]
+    fn the_newest_paste_restores_once() {
+        let slot = ClipboardRestoreSlot::new();
+        let generation = slot.begin(|| text("original"));
+        assert_eq!(saved(&slot, generation), Some("original".to_string()));
+        assert_eq!(saved(&slot, generation), None);
+    }
+
+    #[test]
+    fn a_finished_burst_starts_a_fresh_one() {
+        let slot = ClipboardRestoreSlot::new();
+        let first = slot.begin(|| text("original"));
+        assert_eq!(saved(&slot, first), Some("original".to_string()));
+        let second = slot.begin(|| text("copied since"));
+        assert_eq!(saved(&slot, second), Some("copied since".to_string()));
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn an_unknown_generation_never_restores() {
+        let slot = ClipboardRestoreSlot::new();
+        let generation = slot.begin(|| text("original"));
+        assert_eq!(saved(&slot, generation + 1), None);
+        assert_eq!(saved(&slot, generation), Some("original".to_string()));
+    }
+}
+
 #[cfg(test)]
 mod single_owner_slot_tests {
     use super::SingleOwnerSlot;

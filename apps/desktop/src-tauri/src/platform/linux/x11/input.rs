@@ -162,7 +162,14 @@ fn paste_via_clipboard(
     let mut clipboard = arboard::Clipboard::new().map_err(|err| {
         crate::platform::PasteTextError::NothingDelivered(format!("clipboard unavailable: {err}"))
     })?;
-    let previous = crate::platform::SavedClipboard::save(&mut clipboard);
+    let restore = if skip_clipboard_restore {
+        None
+    } else {
+        Some(
+            crate::platform::CLIPBOARD_RESTORE
+                .begin(|| crate::platform::SavedClipboard::save(&mut clipboard)),
+        )
+    };
     clipboard.set_text(text.to_string()).map_err(|err| {
         crate::platform::PasteTextError::NothingDelivered(format!(
             "failed to store clipboard text: {err}"
@@ -177,11 +184,13 @@ fn paste_via_clipboard(
 
     // On the skip path the caller restores the clipboard itself once the
     // application it pasted into has read it, so this saved copy is dropped.
-    if !skip_clipboard_restore {
+    if let Some(generation) = restore {
         thread::spawn(move || {
             thread::sleep(Duration::from_millis(800));
-            crate::platform::release_clipboard_hold();
-            previous.restore();
+            if let Some(previous) = crate::platform::CLIPBOARD_RESTORE.take_if_current(generation) {
+                crate::platform::release_clipboard_hold();
+                previous.restore();
+            }
         });
     }
 

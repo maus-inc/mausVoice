@@ -149,6 +149,8 @@ mod tests {
     use sqlx::sqlite::SqlitePoolOptions;
     use sqlx::SqlitePool;
 
+    /// Narrower than the migrated schema on purpose: the test needs three ids
+    /// and a delete trigger, and nothing it asserts reads another column.
     async fn message_pool() -> SqlitePool {
         let pool = SqlitePoolOptions::new()
             .max_connections(1)
@@ -185,24 +187,17 @@ mod tests {
     }
 
     async fn revision_pool() -> SqlitePool {
-        let pool = SqlitePoolOptions::default()
-            .max_connections(1)
-            .connect("sqlite::memory:")
+        let pool = crate::db::test_support::migrated_pool().await;
+        for id in ["conversation", "owner-conversation", "other-conversation"] {
+            sqlx::query(
+                "INSERT INTO conversations (id, title, created_at, updated_at)
+                 VALUES (?1, 't', 1, 1)",
+            )
+            .bind(id)
+            .execute(&pool)
             .await
-            .unwrap();
-        sqlx::query(
-            "CREATE TABLE chat_messages (
-                id TEXT PRIMARY KEY,
-                conversation_id TEXT NOT NULL,
-                role TEXT NOT NULL,
-                content TEXT NOT NULL,
-                created_at INTEGER NOT NULL,
-                metadata TEXT
-            )",
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
+            .expect("insert conversation");
+        }
         pool
     }
 

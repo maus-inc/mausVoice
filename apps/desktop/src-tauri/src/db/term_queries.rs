@@ -113,21 +113,7 @@ mod tests {
     use sqlx::sqlite::SqlitePoolOptions;
 
     async fn pool() -> SqlitePool {
-        let pool = SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .expect("connect to in-memory database");
-        sqlx::query(
-            "CREATE TABLE terms (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL,
-             created_by_user_id TEXT NOT NULL, source_value TEXT NOT NULL,
-             destination_value TEXT NOT NULL, is_replacement INTEGER NOT NULL,
-             is_deleted INTEGER NOT NULL)",
-        )
-        .execute(&pool)
-        .await
-        .expect("create terms table");
-        pool
+        crate::db::test_support::migrated_pool().await
     }
 
     /// A throwaway on-disk database, deleted with the directory it lives in.

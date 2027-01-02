@@ -4,12 +4,6 @@ use crate::platform::PasteTextError;
 use std::process::Command;
 use std::{thread, time::Duration};
 
-pub(crate) fn clipboard_get() -> Result<String, String> {
-    arboard::Clipboard::new()
-        .and_then(|mut cb| cb.get_text())
-        .map_err(|err| format!("clipboard get failed: {err}"))
-}
-
 pub(crate) fn clipboard_set(text: &str) -> Result<(), String> {
     let mut cb =
         arboard::Clipboard::new().map_err(|err| format!("clipboard create failed: {err}"))?;
@@ -243,10 +237,14 @@ fn paste_via_clipboard(
     skip_clipboard_restore: bool,
 ) -> Result<(), PasteTextError> {
     let style = parse_paste_keystroke(keybind);
-    let previous = if skip_clipboard_restore {
+    let restore = if skip_clipboard_restore {
         None
     } else {
-        clipboard_get().ok()
+        Some(crate::platform::CLIPBOARD_RESTORE.begin(|| {
+            arboard::Clipboard::new()
+                .map(|mut clipboard| crate::platform::SavedClipboard::save(&mut clipboard))
+                .unwrap_or(crate::platform::SavedClipboard::Empty)
+        }))
     };
 
     clipboard_set(text).map_err(PasteTextError::NothingDelivered)?;
@@ -254,10 +252,12 @@ fn paste_via_clipboard(
 
     simulate_paste_keystroke(style).map_err(KeystrokeFailure::into_paste_error)?;
 
-    if let Some(old) = previous {
+    if let Some(generation) = restore {
         thread::spawn(move || {
             thread::sleep(Duration::from_millis(800));
-            let _ = clipboard_set(&old);
+            if let Some(previous) = crate::platform::CLIPBOARD_RESTORE.take_if_current(generation) {
+                previous.restore();
+            }
         });
     }
 
