@@ -83,4 +83,19 @@ describe("useRowAnnouncement", () => {
     ).toContain("Downloading...");
     expect(await show({ kind: "not-installed" })).toBe("");
   });
+
+  it("announces the state a failed read was retried into", async () => {
+    expect(
+      await show({
+        kind: "downloading",
+        progress: { downloadedBytes: 1, totalBytes: 2, percent: 0.5 },
+      }),
+    ).toContain("Downloading...");
+    expect(await show({ kind: "unknown" })).toBe("NVIDIA Parakeet, Checking");
+    // The transfer's history survives the failed read, so the state the retry
+    // returned is the end of the work and gets a word of its own.
+    expect(await show({ kind: "ready", active: false })).toBe(
+      "NVIDIA Parakeet, Downloaded",
+    );
+  });
 });

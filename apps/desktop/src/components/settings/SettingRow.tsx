@@ -13,6 +13,7 @@ import {
   createContext,
   type ChangeEvent,
   type ReactNode,
+  type Ref,
   useContext,
 } from "react";
 import { Link as RouterLink } from "react-router-dom";
@@ -217,12 +218,16 @@ const ActionPill = ({ action }: { action: SettingRowAction }) => {
 /**
  * How wide the column may be.
  *
- * A row that holds a control gives it the width it needs; a row that reports a
- * value keeps the fixed column, so values still line up down a page; a row that
- * only points somewhere keeps nothing but its glyph. The three cases are one
- * decision, so it is made here rather than by each row.
+ * A row that holds a control gives it the width it needs. A row that ends in a
+ * named action (a short verb pill, with or without a short value beside it)
+ * also sizes to its content: reserving the fixed value column for it left a
+ * large blank gap between the label and a two-word pill, which is what made the
+ * Name and danger-zone rows read as misaligned. A row that only reports a value
+ * keeps the fixed column, so values still line up down a page. A row that only
+ * points somewhere keeps nothing but its glyph. The cases are one decision, so
+ * it is made here rather than by each row.
  */
-const columnFor = ({
+export const columnFor = ({
   control,
   value,
   action,
@@ -232,7 +237,8 @@ const columnFor = ({
   action?: SettingRowAction;
 }): SystemStyleObject<Theme> => {
   if (control) return contentControlColumnSx;
-  if (value || action) return controlColumnSx;
+  if (action) return contentControlColumnSx;
+  if (value) return controlColumnSx;
   return trailingGlyphColumnSx;
 };
 
@@ -473,8 +479,17 @@ export type SettingToggleRowProps = {
   /** `danger` tints the glyph for a destructive row. Defaults to `secondary`. */
   iconTone?: SettingIconTone;
   checked: boolean;
-  onChange: (event: ChangeEvent<HTMLInputElement>) => void | Promise<unknown>;
+  /**
+   * Sync or async: a promise-returning handler is assignable to a `void`
+   * return, and the row settles whatever comes back in one place.
+   */
+  onChange: (event: ChangeEvent<HTMLInputElement>) => void;
   disabled?: boolean;
+  /**
+   * The switch input, so a caller can move focus to it when a control that sat
+   * beside this row unmounts and focus would otherwise fall to the body.
+   */
+  switchRef?: Ref<HTMLInputElement>;
 };
 
 /**
@@ -495,6 +510,7 @@ export const SettingToggleRow = ({
   checked,
   onChange,
   disabled,
+  switchRef,
 }: SettingToggleRowProps) => {
   const highlight = useSettingHighlight(settingKey);
   const anchorId = useSettingAnchorId(settingKey);
@@ -534,6 +550,7 @@ export const SettingToggleRow = ({
           edge="end"
           slotProps={{
             input: {
+              ref: switchRef,
               // Announce as a switch, not a checkbox: these rows toggle a
               // setting that applies immediately (APG switch pattern).
               role: "switch",

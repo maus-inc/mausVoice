@@ -167,7 +167,8 @@ const COPY = {
 };
 
 type SettledTransfer =
-  { outcome: "completed" } | { outcome: "failed"; message: string };
+  | { outcome: "completed"; status: LocalSidecarModelStatus }
+  | { outcome: "failed"; message: string };
 
 /**
  * What a transfer reported while a cancel held its ownership.
@@ -193,7 +194,7 @@ const settledTransfer = (
     };
   }
   return finalStatus.valid
-    ? { outcome: "completed" }
+    ? { outcome: "completed", status: finalStatus }
     : {
         outcome: "failed",
         message: getIntl().formatMessage(COPY.loadFailed),
@@ -397,6 +398,17 @@ const recordDownloadFailure = (
   return latestStatus === "completed";
 };
 
+const publishInstalledStatus = (
+  model: LocalWhisperModel,
+  status: LocalSidecarModelStatus,
+): void => {
+  produceAppState((draft) => {
+    const management = draft.settings.aiTranscription.localModelManagement;
+    management.modelStatuses[model] = status;
+    delete management.modelDownloads[model];
+  });
+};
+
 const applySettledTransfer = async (
   model: LocalWhisperModel,
   settled: SettledTransfer,
@@ -404,11 +416,7 @@ const applySettledTransfer = async (
   if (settled.outcome === "failed") {
     recordDownloadFailure(model, settled.message);
   } else {
-    produceAppState((draft) => {
-      delete draft.settings.aiTranscription.localModelManagement.modelDownloads[
-        model
-      ];
-    });
+    publishInstalledStatus(model, settled.status);
   }
   await refreshLocalTranscriptionModelStatuses({ showErrors: false });
 };
@@ -424,11 +432,7 @@ const settleCompletedDownload = async (
   if (!finalStatus?.downloaded || !finalStatus?.valid) {
     return;
   }
-  produceAppState((draft) => {
-    delete draft.settings.aiTranscription.localModelManagement.modelDownloads[
-      model
-    ];
-  });
+  publishInstalledStatus(model, finalStatus);
   await refreshLocalTranscriptionModelStatuses({ showErrors: false });
 };
 
@@ -809,8 +813,18 @@ const findFirstValidLocalModel = async ({
   sidecarManager: ReturnType<typeof getLocalTranscriptionSidecarManager>;
   preferGpu: boolean;
 }): Promise<LocalWhisperModel | null> => {
+  // Read live rather than from the caller's snapshot: a delete can start while
+  // a candidate is being validated, and the model it removes must not become
+  // the selection on the way out.
+  const isDeleting = (model: LocalWhisperModel): boolean =>
+    Boolean(
+      getAppState().settings.aiTranscription.localModelManagement.modelDeletes[
+        model
+      ],
+    ) || hasPendingModelDelete(model);
+
   for (const model of LOCAL_WHISPER_MODELS) {
-    if (!statuses[model]?.downloaded) {
+    if (!statuses[model]?.downloaded || isDeleting(model)) {
       continue;
     }
     const status = await sidecarManager.getModelStatus({
@@ -818,7 +832,7 @@ const findFirstValidLocalModel = async ({
       preferGpu,
       validate: true,
     });
-    if (status.downloaded && status.valid) {
+    if (status.downloaded && status.valid && !isDeleting(model)) {
       return model;
     }
   }
@@ -853,10 +867,24 @@ export const selectValidLocalTranscriptionFallbackModel =
 export const deleteLocalTranscriptionModel = async (
   model: LocalWhisperModel,
 ): Promise<LocalTranscriptionModelStatusMap | null> => {
-  const state = getAppState();
-  if (getEffectiveTranscriptionMode(state) !== "local") {
+  if (getEffectiveTranscriptionMode(getAppState()) !== "local") {
     return null;
   }
+  return await runModelDelete(model);
+};
+
+/**
+ * Removes the model's files and repoints the selection if it was active.
+ *
+ * The delete is accepted when the request is made, so this runs regardless of
+ * the transcription mode the app is in when the undo window closes. Switching
+ * to an API provider must not leave files on disk that the row already
+ * promised to remove.
+ */
+const runModelDelete = async (
+  model: LocalWhisperModel,
+): Promise<LocalTranscriptionModelStatusMap | null> => {
+  const state = getAppState();
 
   if (state.settings.aiTranscription.localModelManagement.modelDeletes[model]) {
     return null;
@@ -983,7 +1011,7 @@ export const requestLocalTranscriptionModelDelete = (
     // first and set again by the delete itself. Clearing it before the call
     // keeps the window between the two from accepting a second request.
     clearDeletePendingFlag(model);
-    const deletion = deleteLocalTranscriptionModel(model);
+    const deletion = runModelDelete(model);
     pendingModelDeletes.delete(model);
     void deletion;
   }, MODEL_DELETE_UNDO_MS);

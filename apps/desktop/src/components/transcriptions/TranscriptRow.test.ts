@@ -1170,7 +1170,7 @@ describe("TranscriptionRow card details surface", () => {
       });
       // Forwarding waits out the double-click window first.
       expect(mocks.openTranscriptionDetailsDialog).not.toHaveBeenCalled();
-      await act(async () => {
+      await act(() => {
         vi.advanceTimersByTime(300);
       });
       expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledTimes(1);
@@ -1178,6 +1178,37 @@ describe("TranscriptionRow card details surface", () => {
         "row-1",
       );
       expect(document.activeElement).toBe(trigger);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("opens details from a click on the transcript text itself", async () => {
+    vi.useFakeTimers();
+    try {
+      root = await mountSingleRow();
+      const transcriptLayer = detailsRowCard("row-1")
+        .children[1] as HTMLElement;
+      const paragraph = requireElement<HTMLParagraphElement>(
+        transcriptLayer,
+        "p",
+      );
+      expect(paragraph.textContent).toBe(
+        sampleTranscription("row-1").transcript,
+      );
+
+      // The pointer lands on the text, not the layer's padding, so the forward
+      // has to read the layer through the bubble rather than the event target.
+      await act(() => {
+        paragraph.click();
+      });
+      await act(() => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledTimes(1);
+      expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledWith(
+        "row-1",
+      );
     } finally {
       vi.useRealTimers();
     }
@@ -1202,7 +1233,7 @@ describe("TranscriptionRow card details surface", () => {
           new MouseEvent("pointerdown", { bubbles: true, cancelable: true }),
         );
       });
-      await act(async () => {
+      await act(() => {
         vi.advanceTimersByTime(300);
       });
       expect(mocks.openTranscriptionDetailsDialog).not.toHaveBeenCalled();
@@ -1211,7 +1242,7 @@ describe("TranscriptionRow card details surface", () => {
       await act(() => {
         transcriptLayer.click();
       });
-      await act(async () => {
+      await act(() => {
         vi.advanceTimersByTime(300);
       });
       expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledTimes(1);
@@ -1240,7 +1271,7 @@ describe("TranscriptionRow card details surface", () => {
         selectionSpy.mockReturnValue({
           isCollapsed: false,
         } as unknown as Selection);
-        await act(async () => {
+        await act(() => {
           vi.advanceTimersByTime(300);
         });
         expect(mocks.openTranscriptionDetailsDialog).not.toHaveBeenCalled();
@@ -1267,7 +1298,7 @@ describe("TranscriptionRow card details surface", () => {
           new MouseEvent("pointerdown", { bubbles: true, cancelable: true }),
         );
       });
-      await act(async () => {
+      await act(() => {
         vi.advanceTimersByTime(300);
       });
       expect(mocks.openTranscriptionDetailsDialog).not.toHaveBeenCalled();
@@ -1280,7 +1311,7 @@ describe("TranscriptionRow card details surface", () => {
           new KeyboardEvent("keydown", { bubbles: true, cancelable: true }),
         );
       });
-      await act(async () => {
+      await act(() => {
         vi.advanceTimersByTime(300);
       });
       expect(mocks.openTranscriptionDetailsDialog).not.toHaveBeenCalled();
@@ -1326,7 +1357,7 @@ describe("TranscriptionRow card details surface", () => {
       expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledWith(
         "row-2",
       );
-      await act(async () => {
+      await act(() => {
         vi.advanceTimersByTime(300);
       });
       expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledTimes(1);
@@ -1360,7 +1391,7 @@ describe("TranscriptionRow card details surface", () => {
         await act(() => {
           transcriptLayer.click();
         });
-        await act(async () => {
+        await act(() => {
           vi.advanceTimersByTime(300);
         });
         expect(mocks.openTranscriptionDetailsDialog).toHaveBeenCalledTimes(1);

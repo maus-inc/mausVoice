@@ -9,9 +9,11 @@ import {
 } from "@mui/material";
 import { Cpu, Gpu, MemoryStick } from "lucide-react";
 import { FormattedMessage, useIntl } from "react-intl";
+import { useId } from "react";
 import type { LocalSidecarDevice } from "../../../sidecars";
 import type { HardwareSummary as HardwareValues } from "../../../utils/model-recommendation.utils";
 import { visuallyHidden } from "../../../styles/a11y";
+import { rowFocusRingSx } from "./model-row-styles";
 
 const FACT_GLYPH_SIZE = 16;
 
@@ -81,6 +83,7 @@ export const HardwareSummary = ({
   onDeviceChange,
 }: HardwareSummaryProps) => {
   const intl = useIntl();
+  const gpuNoteId = useId();
 
   return (
     <Stack spacing={1} sx={{ minWidth: 0, flex: "1 1 auto" }}>
@@ -146,36 +149,57 @@ export const HardwareSummary = ({
                 )}
               </HardwareFact>
             )}
-            <Tooltip
-              title={summary.gpu ? <GpuScopeNote /> : ""}
-              placement="top"
-            >
-              <Stack
-                component="span"
-                sx={{ display: "inline-flex", minWidth: 0 }}
-              >
-                <HardwareFact
-                  icon={
-                    <Gpu
-                      size={FACT_GLYPH_SIZE}
-                      strokeWidth={1.9}
-                      aria-hidden="true"
-                    />
-                  }
-                >
-                  {summary.gpu ? (
-                    summary.gpu.name
-                  ) : (
-                    <FormattedMessage defaultMessage="No GPU" />
-                  )}
-                </HardwareFact>
-              </Stack>
-            </Tooltip>
             {summary.gpu ? (
-              <Box component="span" sx={visuallyHidden}>
-                <GpuScopeNote />
-              </Box>
-            ) : null}
+              <>
+                {/* A tooltip only a mouse can open hides the note from every
+                    keyboard user, so the GPU fact is a focus stop and the note
+                    is its description, present whether or not the tip opened. */}
+                <Box
+                  component="span"
+                  tabIndex={0}
+                  aria-describedby={gpuNoteId}
+                  sx={{
+                    display: "inline-flex",
+                    minWidth: 0,
+                    ...rowFocusRingSx,
+                  }}
+                >
+                  <Tooltip title={<GpuScopeNote />} placement="top">
+                    <Stack
+                      component="span"
+                      sx={{ display: "inline-flex", minWidth: 0 }}
+                    >
+                      <HardwareFact
+                        icon={
+                          <Gpu
+                            size={FACT_GLYPH_SIZE}
+                            strokeWidth={1.9}
+                            aria-hidden="true"
+                          />
+                        }
+                      >
+                        {summary.gpu.name}
+                      </HardwareFact>
+                    </Stack>
+                  </Tooltip>
+                </Box>
+                <Box component="span" id={gpuNoteId} sx={visuallyHidden}>
+                  <GpuScopeNote />
+                </Box>
+              </>
+            ) : (
+              <HardwareFact
+                icon={
+                  <Gpu
+                    size={FACT_GLYPH_SIZE}
+                    strokeWidth={1.9}
+                    aria-hidden="true"
+                  />
+                }
+              >
+                <FormattedMessage defaultMessage="No GPU" />
+              </HardwareFact>
+            )}
           </>
         )}
 

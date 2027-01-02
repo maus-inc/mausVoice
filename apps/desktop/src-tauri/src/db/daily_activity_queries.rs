@@ -82,6 +82,45 @@ fn local_date_from_timestamp(timestamp_ms: i64) -> Option<String> {
         .map(|timestamp| timestamp.format("%Y-%m-%d").to_string())
 }
 
+/// The local-date window a repair pass covers.
+///
+/// A chart read repairs only the window it is about to display. A profile read
+/// needs every day, because its total is a lifetime figure: repairing only the
+/// visible window leaves older unmetered history out of the ledger, and the
+/// profile total then sits below a heatmap the user can scroll to.
+#[derive(Clone, Copy)]
+pub(crate) struct BackfillRange {
+    start: Option<NaiveDate>,
+    end: Option<NaiveDate>,
+}
+
+impl BackfillRange {
+    /// Every stored transcription, whatever day it belongs to.
+    pub(crate) const ALL: Self = Self {
+        start: None,
+        end: None,
+    };
+
+    /// The inclusive local-date window `start_date..=end_date`.
+    pub(crate) fn between(start_date: NaiveDate, end_date: NaiveDate) -> Self {
+        Self {
+            start: Some(start_date),
+            end: Some(end_date),
+        }
+    }
+
+    fn timestamp_bounds(&self) -> (i64, i64) {
+        match (self.start, self.end) {
+            (Some(start_date), Some(end_date)) => backfill_timestamp_bounds(start_date, end_date),
+            _ => (i64::MIN, i64::MAX),
+        }
+    }
+
+    fn contains(&self, date: NaiveDate) -> bool {
+        self.start.is_none_or(|start| date >= start) && self.end.is_none_or(|end| date <= end)
+    }
+}
+
 fn backfill_timestamp_bounds(start_date: NaiveDate, end_date: NaiveDate) -> (i64, i64) {
     let start_utc = start_date
         .and_hms_opt(0, 0, 0)
@@ -172,10 +211,9 @@ async fn remove_daily_words(
 /// counters.
 async fn backfill_missing_transcriptions(
     pool: &SqlitePool,
-    start_date: NaiveDate,
-    end_date: NaiveDate,
+    range: BackfillRange,
 ) -> Result<(), sqlx::Error> {
-    let (start_timestamp, end_timestamp) = backfill_timestamp_bounds(start_date, end_date);
+    let (start_timestamp, end_timestamp) = range.timestamp_bounds();
     let batch_size = usize::try_from(BACKFILL_BATCH_SIZE).expect("positive batch size fits usize");
     let mut cursor: Option<(i64, String)> = None;
 
@@ -232,10 +270,16 @@ async fn backfill_missing_transcriptions(
                 continue;
             };
             let parsed_local_date = parse_local_date(&local_date)?;
-            if parsed_local_date < start_date || parsed_local_date > end_date {
+            if !range.contains(parsed_local_date) {
                 continue;
             }
             let word_count = count_words(&transcript)?;
+            // A row with no words yet is not metered. Recording a zero-word event
+            // would mark it counted, and a transcript filled in later would never
+            // reach the ledger, because the backfill skips rows that have an event.
+            if word_count == 0 {
+                continue;
+            }
 
             // Another process may have recorded the live event after the page
             // query. The primary key decides which writer owns the aggregate.
@@ -513,7 +557,7 @@ pub async fn fetch_daily_activity(
         return Err(protocol_error("Start date must not be after end date"));
     }
 
-    backfill_missing_transcriptions(&pool, start, end).await?;
+    backfill_missing_transcriptions(&pool, BackfillRange::between(start, end)).await?;
     let rows = sqlx::query(
         "SELECT local_date, word_count
          FROM daily_word_activity
@@ -535,37 +579,75 @@ pub async fn fetch_daily_activity(
         .collect()
 }
 
+/// Repair the ledger for every stored transcription.
+///
+/// A profile total is a lifetime figure, so it is only as correct as the ledger
+/// is complete. Called before a profile read is floored, which is what keeps the
+/// total and the heatmap from contradicting each other on a database whose
+/// history reached storage without a live usage event.
+pub async fn backfill_all_transcriptions(pool: &SqlitePool) -> Result<(), sqlx::Error> {
+    backfill_missing_transcriptions(pool, BackfillRange::ALL).await
+}
+
+/// The ledger sums a displayed profile total must not fall below.
+///
+/// The daily ledger is the authoritative local record: every metered live event
+/// and every backfilled row lands in it exactly once. A profile counter can lag
+/// the ledger when history reached the database without a live usage event, such
+/// as an import or a transcript filled in after an empty insert. A day's heatmap
+/// count then exceeds the lifetime total and the two read as contradictory.
+/// Flooring the displayed totals at the ledger removes that contradiction. It
+/// takes the larger value, it never adds, so pre-ledger history already counted
+/// in the profile counter is not counted twice.
+pub async fn ledger_word_floor(
+    pool: &SqlitePool,
+    current_month: &str,
+) -> Result<(i64, i64), sqlx::Error> {
+    // One statement so both sums share one snapshot; two statements can straddle
+    // a concurrent usage commit and report a month above the lifetime total.
+    sqlx::query_as::<_, (i64, i64)>(
+        "SELECT COALESCE(SUM(word_count), 0),
+                COALESCE(SUM(CASE WHEN substr(local_date, 1, 7) = ?1 THEN word_count ELSE 0 END), 0)
+         FROM daily_word_activity",
+    )
+    .bind(current_month)
+    .fetch_one(pool)
+    .await
+}
+
+/// Apply the ledger floor to a profile's displayed totals in place.
+///
+/// Split out from the command so the max-and-month rule is testable without a
+/// Tauri state. A stale stored month is replaced with the ledger's current-month
+/// sum, because the stored figure describes a month that has ended.
+pub fn floor_profile_totals(
+    user: &mut crate::domain::User,
+    ledger_total: i64,
+    ledger_month: i64,
+    current_month: &str,
+) {
+    user.words_total = user.words_total.max(ledger_total);
+    if user.words_this_month_month.as_deref() == Some(current_month) {
+        user.words_this_month = user.words_this_month.max(ledger_month);
+    } else {
+        user.words_this_month = ledger_month;
+        user.words_this_month_month = Some(current_month.to_string());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        count_words, fetch_daily_activity, local_date_from_timestamp, parse_local_date,
-        record_usage_words, MAX_SAFE_JS_INTEGER,
+        backfill_all_transcriptions, count_words, fetch_daily_activity, floor_profile_totals,
+        ledger_word_floor, local_date_from_timestamp, parse_local_date, record_usage_words,
+        MAX_SAFE_JS_INTEGER,
     };
+    use crate::db::test_support::{in_memory_pool, migrated_pool};
     use crate::db::user_queries::{fetch_user, upsert_user};
+    use crate::db::DELETE_ZERO_WORD_BACKFILL_EVENTS_MIGRATION_SQL;
     use crate::domain::User;
     use chrono::{Local, TimeZone};
-    use sqlx::sqlite::SqlitePoolOptions;
     use sqlx::SqlitePool;
-
-    async fn migrated_pool() -> SqlitePool {
-        let pool = SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .expect("connect to in-memory database");
-        for migration in crate::db::migrations() {
-            sqlx::raw_sql(migration.sql)
-                .execute(&pool)
-                .await
-                .unwrap_or_else(|error| {
-                    panic!(
-                        "apply migration {} ({}): {error}",
-                        migration.version, migration.description
-                    )
-                });
-        }
-        pool
-    }
 
     fn user(month: Option<&str>, words_this_month: i64, words_total: i64) -> User {
         serde_json::from_value(serde_json::json!({
@@ -680,6 +762,64 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn whole_history_repair_raises_the_profile_floor_to_the_heatmap() {
+        let pool = migrated_pool().await;
+        // A profile counter that never saw these words, and history that
+        // reached storage without a live usage event: the state an import or a
+        // filled-in transcript leaves behind.
+        seed_user(&pool, None, 0, 0).await;
+        insert_transcription(
+            &pool,
+            "unmetered",
+            "one two three",
+            january_local_noon(2),
+            None,
+        )
+        .await;
+
+        let before = ledger_word_floor(&pool, "2026-01")
+            .await
+            .expect("read the empty ledger");
+        assert_eq!(before.0, 0);
+
+        backfill_all_transcriptions(&pool)
+            .await
+            .expect("repair history");
+
+        // The chart read used to be the only caller that repaired anything, and
+        // it repairs only the window it displays. A profile read that ran first
+        // floored the total at an empty ledger while the heatmap showed the day.
+        let (total, month) = ledger_word_floor(&pool, "2026-01")
+            .await
+            .expect("read the repaired ledger");
+        assert_eq!(total, 3);
+        // The number the profile card shows, which is the one the finding is
+        // about: it used to stay at the stored counter while the heatmap showed
+        // the day.
+        let mut profile = fetch_user(pool.clone())
+            .await
+            .expect("read profile")
+            .expect("seeded profile");
+        floor_profile_totals(&mut profile, total, month, "2026-01");
+        assert_eq!(profile.words_total, 3);
+        let date = local_date_from_timestamp(january_local_noon(2)).expect("local date");
+        let activity = fetch_daily_activity(pool.clone(), &date, &date)
+            .await
+            .expect("read the day");
+        assert_eq!(activity[0].word_count, 3);
+
+        // The chart read repairs as well, so a second pass must not count the
+        // same row twice.
+        backfill_all_transcriptions(&pool)
+            .await
+            .expect("second repair");
+        let (total_again, _) = ledger_word_floor(&pool, "2026-01")
+            .await
+            .expect("read the ledger twice");
+        assert_eq!(total_again, 3);
+    }
+
+    #[tokio::test]
     async fn backfill_paginates_same_timestamp_rows_without_skipping_tie_breaker_ids() {
         let pool = migrated_pool().await;
         let timestamp = january_local_noon(2);
@@ -749,6 +889,143 @@ mod tests {
         .await
         .expect("count backfill events");
         assert_eq!(event_count, 1);
+    }
+
+    #[tokio::test]
+    async fn the_zero_word_migration_unblocks_a_transcript_that_was_empty() {
+        // A backfill run before the zero-word guard wrote an event for a
+        // transcript that was still empty. That event has to go, or every later
+        // backfill skips the row and the day stays short by its words. An event
+        // that already carries words must survive.
+        let pool = in_memory_pool().await;
+        for migration in crate::db::migrations() {
+            if migration.description == "delete_zero_word_backfill_events" {
+                continue;
+            }
+            sqlx::raw_sql(migration.sql)
+                .execute(&pool)
+                .await
+                .unwrap_or_else(|error| panic!("apply migration {}: {error}", migration.version));
+        }
+        let timestamp = january_local_noon(2);
+        insert_transcription(&pool, "filled-later", "", timestamp, None).await;
+        for (event_id, word_count) in [("filled-later", 0), ("kept", 3)] {
+            sqlx::query(
+                "INSERT INTO daily_word_activity_events
+                     (event_id, local_date, word_count, source)
+                 VALUES (?1, '2026-01-02', ?2, 'backfill')",
+            )
+            .bind(event_id)
+            .bind(word_count)
+            .execute(&pool)
+            .await
+            .expect("seed a pre-guard backfill event");
+        }
+
+        sqlx::raw_sql(DELETE_ZERO_WORD_BACKFILL_EVENTS_MIGRATION_SQL)
+            .execute(&pool)
+            .await
+            .expect("run the zero-word migration");
+
+        let remaining: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT event_id, word_count FROM daily_word_activity_events ORDER BY event_id",
+        )
+        .fetch_all(&pool)
+        .await
+        .expect("read the surviving events");
+        assert_eq!(remaining, vec![("kept".to_string(), 3)]);
+
+        sqlx::query(
+            "UPDATE transcriptions SET transcript = 'now it has words' WHERE id = 'filled-later'",
+        )
+        .execute(&pool)
+        .await
+        .expect("fill the transcript");
+
+        let activity = fetch_daily_activity(pool, "2026-01-02", "2026-01-02")
+            .await
+            .expect("backfill and read");
+        assert_eq!(activity.len(), 1);
+        assert_eq!(activity[0].word_count, 4);
+    }
+
+    #[tokio::test]
+    async fn an_empty_transcript_is_metered_once_it_has_words() {
+        let pool = migrated_pool().await;
+        seed_user(&pool, Some("2026-01"), 0, 0).await;
+        let timestamp = january_local_noon(2);
+        insert_transcription(&pool, "empty", "", timestamp, None).await;
+
+        let activity = fetch_daily_activity(pool.clone(), "2026-01-02", "2026-01-02")
+            .await
+            .expect("backfill an empty row");
+        assert!(activity.is_empty());
+        let events: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM daily_word_activity_events")
+            .fetch_one(&pool)
+            .await
+            .expect("count events");
+        assert_eq!(events, 0);
+
+        // A retranscription fills the row later. The words reach the ledger on
+        // the next backfill instead of being locked out by a zero-word event.
+        sqlx::query("UPDATE transcriptions SET transcript = ?1 WHERE id = 'empty'")
+            .bind("hello there")
+            .execute(&pool)
+            .await
+            .expect("fill the transcript");
+
+        let activity = fetch_daily_activity(pool.clone(), "2026-01-02", "2026-01-02")
+            .await
+            .expect("backfill a filled row");
+        assert_eq!(activity.len(), 1);
+        assert_eq!(activity[0].word_count, 2);
+    }
+
+    #[tokio::test]
+    async fn ledger_word_floor_reports_the_daily_sums_it_will_floor_with() {
+        let pool = migrated_pool().await;
+        seed_user(&pool, Some("2026-01"), 114, 114).await;
+        let timestamp = january_local_noon(2);
+        // History that reached the database without a live usage event, the shape
+        // the report describes: the day's heatmap count outruns the metered total.
+        let transcript = vec!["word"; 128].join(" ");
+        insert_transcription(&pool, "unmetered", &transcript, timestamp, None).await;
+
+        let activity = fetch_daily_activity(pool.clone(), "2026-01-02", "2026-01-02")
+            .await
+            .expect("backfill and read");
+        assert_eq!(activity[0].word_count, 128);
+
+        let (total, month) = ledger_word_floor(&pool, "2026-01")
+            .await
+            .expect("read the ledger floor");
+        assert_eq!((total, month), (128, 128));
+    }
+
+    #[test]
+    fn floor_profile_totals_lifts_a_lagging_total_to_the_ledger() {
+        let mut profile = user(Some("2026-01"), 114, 114);
+        floor_profile_totals(&mut profile, 128, 128, "2026-01");
+        assert_eq!(profile.words_total, 128);
+        assert_eq!(profile.words_this_month, 128);
+        assert_eq!(profile.words_this_month_month.as_deref(), Some("2026-01"));
+    }
+
+    #[test]
+    fn floor_profile_totals_keeps_a_larger_legacy_total() {
+        let mut profile = user(Some("2026-01"), 500, 500);
+        floor_profile_totals(&mut profile, 10, 10, "2026-01");
+        assert_eq!(profile.words_total, 500);
+        assert_eq!(profile.words_this_month, 500);
+    }
+
+    #[test]
+    fn floor_profile_totals_replaces_a_stale_month_with_the_ledger() {
+        let mut profile = user(Some("2025-12"), 5, 5);
+        floor_profile_totals(&mut profile, 5, 3, "2026-01");
+        assert_eq!(profile.words_total, 5);
+        assert_eq!(profile.words_this_month, 3);
+        assert_eq!(profile.words_this_month_month.as_deref(), Some("2026-01"));
     }
 
     #[tokio::test]

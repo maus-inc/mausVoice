@@ -23,6 +23,7 @@ import { getAppState, produceAppState } from "../store";
 import { getEffectiveHandsFreeDelayMs } from "./hands-free-delay.utils";
 import { reviewTranscriptBeforeInsert } from "../actions/pill-review.actions";
 import { getLogger } from "./log.utils";
+import { isPartialTypingPaste, pasteFailureMessage } from "./paste-error.utils";
 import { sendPillStageText } from "./overlay.utils";
 import { markPipeline, type PipelineTrace } from "./pipeline-trace";
 import {
@@ -135,6 +136,14 @@ export const insertLocalTranscriptOutputViaPaste = async (
     const outcome = await invoke<PasteOutcome>("paste", {
       text: sanitized,
       keybind,
+    }).catch((error: unknown) => {
+      // The command types the text itself when the clipboard step fails, so it
+      // can stop with a prefix already in the field. That case must reach the
+      // callers as a typed delivery, because re-sending the text duplicates it.
+      if (isPartialTypingPaste(error)) {
+        throw new TypingDeliveryError(pasteFailureMessage(error));
+      }
+      throw error;
     });
 
     if (fallbackGeneration !== null) {
@@ -153,6 +162,33 @@ export const insertLocalTranscriptOutputViaPaste = async (
     return outcome;
   });
 };
+
+/**
+ * A typing delivery that failed inside `simulate_type`. The field may hold a
+ * partial segment, so a caller must not queue the full text again: re-typing it
+ * would duplicate the characters that already landed.
+ */
+export class TypingDeliveryError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "TypingDeliveryError";
+  }
+}
+
+/**
+ * An output delivery that failed before any of the text reached the field.
+ * Unlike a `TypingDeliveryError`, the field holds nothing, so the caller may
+ * offer the text again and the person needs to know it never arrived.
+ */
+export class OutputDeliveryError extends Error {
+  readonly cause: unknown;
+
+  constructor(message: string, cause?: unknown) {
+    super(message);
+    this.name = "OutputDeliveryError";
+    this.cause = cause;
+  }
+}
 
 export const insertLocalTranscriptOutputViaTyping = async (
   text: string,
@@ -180,10 +216,16 @@ export const insertLocalTranscriptOutputViaTyping = async (
   beginSimulatedTypingGuard();
 
   try {
-    return await invoke<SimulatedTypingOutcome>("simulate_type", {
-      text: sanitized,
-      delayMs,
-    });
+    try {
+      return await invoke<SimulatedTypingOutcome>("simulate_type", {
+        text: sanitized,
+        delayMs,
+      });
+    } catch (error) {
+      throw new TypingDeliveryError(
+        error instanceof Error ? error.message : String(error),
+      );
+    }
   } finally {
     endSimulatedTypingGuard();
     window.removeEventListener("blur", handleCancel);
@@ -279,12 +321,8 @@ const deliverWithInsertionStage = async (
   isInterim: boolean | undefined,
   trace: PipelineTrace | null,
   deliver: () => Promise<RouteTranscriptOutputResult>,
-  suppressProgressLabel?: boolean,
 ): Promise<RouteTranscriptOutputResult> => {
-  // The caller decides whether this utterance may draw on the pill. The
-  // strategy's own label writer already refuses for a take that no longer owns
-  // it; this label is written here, so it needs the same answer.
-  if (!isInterim && !suppressProgressLabel) {
+  if (!isInterim) {
     sendPillStageText(getIntl().formatMessage({ defaultMessage: "Inserting" }));
   }
   const result = await deliver();
@@ -360,14 +398,10 @@ export const routeTranscriptOutput = async (
     };
   }
   if (remotePrefs) {
-    const result = await deliverWithInsertionStage(
-      args.isInterim,
-      trace,
-      () =>
-        withLocalDataWrite(() =>
-          deliverRemoteOutput({ ...args, text: outputText }, remotePrefs),
-        ),
-      args.suppressProgressLabel,
+    const result = await deliverWithInsertionStage(args.isInterim, trace, () =>
+      withLocalDataWrite(() =>
+        deliverRemoteOutput({ ...args, text: outputText }, remotePrefs),
+      ),
     );
     if (result.delivered && outputGeneration !== null) {
       completeClipboardFallbackOutput(outputGeneration);
@@ -375,40 +409,36 @@ export const routeTranscriptOutput = async (
     return result;
   }
 
-  const result = await deliverWithInsertionStage(
-    args.isInterim,
-    trace,
-    () =>
-      runWithSimulatedTypingHooks(context, hooks, async () => {
-        const canProceed = await waitForHandsFreeDelay(
-          prefs,
-          sessionId,
-          args.isInterim,
-        );
-        if (!canProceed) {
-          return { delivered: false, remote: false, deliveredText: null };
-        }
+  const result = await deliverWithInsertionStage(args.isInterim, trace, () =>
+    runWithSimulatedTypingHooks(context, hooks, async () => {
+      const canProceed = await waitForHandsFreeDelay(
+        prefs,
+        sessionId,
+        args.isInterim,
+      );
+      if (!canProceed) {
+        return { delivered: false, remote: false, deliveredText: null };
+      }
 
-        // The delay is the widest window this side of the caller's check: a
-        // cancel that lands inside it has already asked the native side to stop
-        // typing, and typing now would ignore that. Asked again immediately
-        // before the insert for the same reason.
-        if (args.isCancelled?.()) {
-          getLogger().info("Output routing dropped a cancelled delivery");
-          return { delivered: false, remote: false, deliveredText: null };
-        }
+      // The delay is the widest window this side of the caller's check: a
+      // cancel that lands inside it has already asked the native side to stop
+      // typing, and typing now would ignore that. Asked again immediately
+      // before the insert for the same reason.
+      if (args.isCancelled?.()) {
+        getLogger().info("Output routing dropped a cancelled delivery");
+        return { delivered: false, remote: false, deliveredText: null };
+      }
 
-        const outcome = await insertLocalOutput(
-          context,
-          outputText,
-          args.isInterim,
-          outputGeneration ?? undefined,
-          args.isCancelled,
-        );
+      const outcome = await insertLocalOutput(
+        context,
+        outputText,
+        args.isInterim,
+        outputGeneration ?? undefined,
+        args.isCancelled,
+      );
 
-        return resolveLocalInsertResult(args, outputText, outcome);
-      }),
-    args.suppressProgressLabel,
+      return resolveLocalInsertResult(args, outputText, outcome);
+    }),
   );
   if (result.delivered && outputGeneration !== null) {
     completeClipboardFallbackOutput(outputGeneration);
@@ -521,8 +551,10 @@ const takeBacklogSnapshot = (): BacklogSnapshot => {
  * - Empty backlog + no newSegment → return
  *   `{ delivered: false, copiedToClipboard: false }`.
  *
- * The backlog is CLEARED on successful delivery. If the drain fails, the
- * backlog is preserved so the user doesn't lose text.
+ * The backlog is CLEARED on successful delivery. If the drain fails while
+ * pasting, the backlog is preserved so the user doesn't lose text. A typing
+ * failure is the exception: part of the text may already be in the field, so
+ * the backlog is cleared to stop the next drain from typing it again.
  *
  * @param newSegment  Optional additional segment to deliver with the backlog.
  * @param currentAppId  Optional app target id for resolving app-specific
@@ -586,7 +618,23 @@ export const drainDictationBacklog = async (
       outputGeneration,
       isCancelled,
     ),
-  );
+  ).catch((error: unknown) => {
+    // A typing failure can land part of the combined text before it fails.
+    // Keeping the backlog would type those characters again on the next
+    // drain, so drop it under the same nonce guard as the success path.
+    if (
+      error instanceof TypingDeliveryError &&
+      getAppState().dictationBacklogNonce === snap.nonce
+    ) {
+      clearDictationBacklog();
+    }
+    completeClipboardFallbackOutput(outputGeneration);
+    // Everything else failed before the field took any text, so the callers
+    // can tell "nothing arrived" apart from "part of it landed".
+    throw error instanceof TypingDeliveryError
+      ? error
+      : new OutputDeliveryError(String(error), error);
+  });
 
   if (pasteOutcome === "cancelled_before_start") {
     return { delivered: false, copiedToClipboard: false };

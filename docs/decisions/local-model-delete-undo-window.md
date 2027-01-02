@@ -29,8 +29,8 @@ place, because the two operations move the same bytes.
 
 The snackbar's `duration` and the action's `expiresAt` are the same constant,
 so `Undo` cannot outlive the timer that it reverses. Quitting inside the window
-leaves the files, and the next status read reports the model installed, because
-the pending flag is session-only in the store's partialized `local` slice.
+leaves the files, because the timer lives in this module rather than in the
+persisted slice, and the next status read reports the model installed.
 
 ## Consequences
 

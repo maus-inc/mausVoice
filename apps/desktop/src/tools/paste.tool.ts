@@ -9,6 +9,7 @@ import {
 } from "../utils/tool-permission.utils";
 import { getAppState } from "../store";
 import { getLogger } from "../utils/log.utils";
+import { pasteFailureMessage } from "../utils/paste-error.utils";
 import { createId } from "../utils/id.utils";
 import { getIntl } from "../i18n/intl";
 import { runToast, showToast } from "../actions/toast.actions";
@@ -390,7 +391,9 @@ const pasteReviewedText = async (
   } catch (error) {
     // A failed insert leaves the reviewed text recoverable via a saved card.
     await savePendingPasteReview(conversationId ?? "", text);
-    throw error;
+    // The command reports the reason with the failure, so the tool reports that
+    // sentence rather than stringifying the error object.
+    throw new Error(pasteFailureMessage(error));
   }
   if (outcome === "copied_to_clipboard") {
     await savePendingPasteReview(conversationId ?? "", text);

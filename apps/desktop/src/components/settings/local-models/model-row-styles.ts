@@ -35,11 +35,17 @@ export const CONTROLS_GAP = 9;
 /** A pill's floor, and the width a row reserves while it has no action. */
 export const ACTION_PILL_MIN_WIDTH = 75;
 export const ACTION_SLOT_WIDTH = ACTION_PILL_MIN_WIDTH;
-/** The state or size slot, its gap and the action, so one right edge runs down the list. */
+/** The widest state the slot allows, its gap and the action, so one right edge runs down the list. */
 const CONTROLS_COLUMN_WIDTH =
-  SIZE_SLOT_WIDTH + CONTROLS_GAP + ACTION_SLOT_WIDTH;
-/** The same column with room to spare, so a longer state word is not cut. */
-const CONTROLS_COLUMN_TRACK = `minmax(${CONTROLS_COLUMN_WIDTH}px, auto)`;
+  STATE_SLOT_WIDTH + CONTROLS_GAP + ACTION_SLOT_WIDTH;
+/**
+ * A fixed track, not `minmax(…, auto)`. The legend and every row are separate
+ * grids, so an `auto` track resolves to each one's own content and a longer
+ * state word pushes that row's action and the comparison columns out of line
+ * with its neighbours. A fixed width keeps one right edge, and the state slot
+ * holds its floor and its cap inside it.
+ */
+const CONTROLS_COLUMN_TRACK = `${CONTROLS_COLUMN_WIDTH}px`;
 
 /**
  * The catalogue column owns the one inline-size container every row and the

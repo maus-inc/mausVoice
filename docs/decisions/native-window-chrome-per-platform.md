@@ -54,10 +54,10 @@ Consequences that the code has to carry:
 The approved reference is a design board. Measured against one board cell, the
 glyphs are 0.21 to 0.38 of the cell wide and the stroke is 0.05 to 0.06 of the
 bar height. At `TITLE_BAR_HEIGHT` of 40 that lands on a 16px glyph box with a 2px
-stroke, a 12px minus, a 16 by 12 maximize outline and a cross that paints 9.4px.
-The cross is deliberately smaller than the maximize outline, which is what makes
-the cluster read as three different targets rather than three identical
-squares.
+stroke, a 12px minus, a 16 by 12 maximize outline and a cross that paints
+11.4px. The cross is deliberately narrower than the maximize outline, which is
+what makes the cluster read as three different targets rather than three
+identical squares.
 
 Whole-pixel edges matter more than exact ratios here. The previous glyphs came
 from icon components whose 2-unit stroke on a 24-unit grid paints 1.33px at
@@ -92,3 +92,32 @@ is pure CSS, so a rule that reused the prop's colour painted a near-black cross
 on the red fill in the light theme. jsdom never applies a pseudo-class, so only
 the rendered surface showed it, and `TitleBar.test.tsx` now asserts the close
 cell's hover glyph is white.
+
+## Close glyph optical review under #590
+
+Date: 2026-12-29
+
+Issue #590 reports the Close cross as too small and heavy, and the red as not
+native enough. The geometry matched the #451 reference, but the packaged render
+read smaller than the native Fluent close, whose Dismiss glyph fills about
+three quarters of its box. The cross moved to the upper end of the approved
+smaller band; the maximize keeps its custom landscape box.
+
+The shipped markup is a 16px box with a 2px stroke, path
+`M3 3L13 13M13 3L3 13` for the cross and a 14 by 10 maximize rectangle. A
+headless Chromium render at 1x and 2x, with the 40px cell and the `#C42B1C`
+light and `#A20905` dark hover fills, shows the cross painting 11.4px, which is
+0.285 of the 40px cell and inside the approved 0.21 to 0.38 band recorded
+above. The 2px stroke paints 0.05 of the bar height, also inside the band, and
+uses whole-pixel path endpoints, so the straight runs stay sharp at 2x; the
+diagonal stroke boundaries are fractional and the renderer antialiases them. `CaptionGlyphs.test`
+still asserts the whole-pixel edges, the centred cluster, and that the cross
+stays inside the maximize outline.
+
+Only the glyph geometry was compared against the design board. The hover fills
+`#C42B1C` and `#A20905` are the measured native Windows caption reds recorded
+in `palette.ts`, not a fresh comparison against the board, and the 40px bar
+height is accepted by the board rather than re-measured here. Comparing the
+palette and bar height against a live Windows 11 caption needs a Windows
+desktop; the rendered capture and the geometry tests are the evidence available
+in this sandbox.

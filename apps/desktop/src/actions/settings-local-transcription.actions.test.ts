@@ -4,7 +4,12 @@ import {
   createEmptyLocalTranscriptionModelStatusMap,
   type LocalTranscriptionModelStatusMap,
 } from "../state/settings.state";
-import { getAppState, produceAppState, setAppState } from "../store";
+import {
+  getAppState,
+  produceAppState,
+  setAppState,
+  useAppStore,
+} from "../store";
 import {
   type LocalWhisperModel,
   LOCAL_WHISPER_MODELS,
@@ -412,6 +417,35 @@ describe("downloadLocalTranscriptionModel", () => {
       getAppState().settings.aiTranscription.localModelManagement.modelStatuses
         .tiny,
     ).toMatchObject({ downloaded: true, checked: true, valid: false });
+  });
+
+  it("publishes the installed row in the same write that clears the transfer", async () => {
+    seedState({ modelSize: "tiny", statuses: statusMap({}) });
+    manager.downloadModel.mockResolvedValue(status("tiny", true, true));
+    // The refresh that follows the transfer sees nothing, which is what a
+    // status read that races the write returns. The row must not pass through a
+    // state where the transfer is gone and the model still reads as absent.
+    manager.listModelStatuses.mockResolvedValue(statusMap({}));
+    manager.getModelStatus.mockResolvedValue(status("tiny", false, false));
+
+    const observed: Array<{ transfer: boolean; installed: boolean }> = [];
+    const unsubscribe = useAppStore.subscribe((state) => {
+      const management = state.settings.aiTranscription.localModelManagement;
+      observed.push({
+        transfer: management.modelDownloads.tiny !== undefined,
+        installed: management.modelStatuses.tiny?.downloaded === true,
+      });
+    });
+
+    await downloadLocalTranscriptionModel("tiny");
+    unsubscribe();
+
+    // The first state after the transfer ends must already carry the installed
+    // status. Clearing the transfer on its own would show Download again.
+    expect(observed.find((entry) => !entry.transfer)).toEqual({
+      transfer: false,
+      installed: true,
+    });
   });
 
   it("keeps a paused job paused and says why the resume failed", async () => {
@@ -1272,5 +1306,51 @@ describe("requestLocalTranscriptionModelDelete", () => {
     await vi.advanceTimersByTimeAsync(MODEL_DELETE_UNDO_MS);
 
     expect(undoLocalTranscriptionModelDelete("tiny")).toBe(false);
+  });
+
+  it("removes the files when the app switched to an API provider inside the window", async () => {
+    seedInstalled();
+    manager.deleteModel.mockResolvedValue(status("tiny", false, false));
+    manager.listModelStatuses.mockResolvedValue(
+      statusMap({
+        tiny: status("tiny", false, false),
+        base: status("base", true, true),
+      }),
+    );
+    manager.getModelStatus.mockResolvedValue(status("base", true, true));
+
+    expect(requestLocalTranscriptionModelDelete("tiny")).toBe(true);
+    produceAppState((draft) => {
+      draft.settings.aiTranscription.mode = "api";
+    });
+
+    await vi.advanceTimersByTimeAsync(MODEL_DELETE_UNDO_MS);
+
+    // The request was accepted while the app was local, so the files go even
+    // though the row is no longer on screen to say so.
+    expect(manager.deleteModel).toHaveBeenCalledWith({
+      model: "tiny",
+      preferGpu: false,
+    });
+  });
+
+  it("does not hand the selection to a model whose delete is waiting", async () => {
+    seedInstalled();
+    manager.deleteModel.mockResolvedValue(status("base", false, false));
+    manager.listModelStatuses.mockResolvedValue(
+      statusMap({
+        tiny: status("tiny", true, true),
+        base: status("base", false, false),
+      }),
+    );
+    manager.getModelStatus.mockResolvedValue(status("tiny", true, true));
+
+    requestLocalTranscriptionModelDelete("tiny");
+    await deleteLocalTranscriptionModel("base");
+
+    expect(manager.getModelStatus).not.toHaveBeenCalledWith(
+      expect.objectContaining({ model: "tiny" }),
+    );
+    expect(setPreferredModel).not.toHaveBeenCalledWith("tiny");
   });
 });

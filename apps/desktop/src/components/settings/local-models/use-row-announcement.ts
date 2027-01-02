@@ -86,10 +86,14 @@ const nextAnnouncement = (
       seenDelete: prev.seenDelete,
     };
   }
+  // An unknown state is a failed read, not the end of the operation: the row
+  // says Checking and the history survives, so the state the retry returns is
+  // announced instead of being read as the row's first quiet moment.
+  const unsettled = kind === "unknown";
   return {
     words: spokenWhenWorkEnds(prev.seenDelete, kind, word, intl),
-    seenWork: false,
-    seenDelete: kind === "unknown" ? prev.seenDelete : false,
+    seenWork: unsettled ? prev.seenWork : false,
+    seenDelete: unsettled ? prev.seenDelete : false,
   };
 };
 

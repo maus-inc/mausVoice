@@ -206,20 +206,27 @@ const downloadAction = ({
   presentation,
   onDownload,
   intl,
-}: ActionContext) => (
-  <Button
-    size="small"
-    variant="contained"
-    sx={actionPillSx}
-    onClick={() => onDownload(entry.id)}
-    aria-label={intl.formatMessage(
-      { defaultMessage: "Download {model}" },
-      { model: intl.formatMessage(entry.name) },
-    )}
-  >
-    {renderDownloadLabel(presentation.kind)}
-  </Button>
-);
+}: ActionContext) => {
+  const model = intl.formatMessage(entry.name);
+  return (
+    <Button
+      size="small"
+      variant="contained"
+      sx={actionPillSx}
+      onClick={() => onDownload(entry.id)}
+      aria-label={
+        presentation.kind === "download-failed"
+          ? intl.formatMessage({ defaultMessage: "Retry {model}" }, { model })
+          : intl.formatMessage(
+              { defaultMessage: "Download {model}" },
+              { model },
+            )
+      }
+    >
+      {renderDownloadLabel(presentation.kind)}
+    </Button>
+  );
+};
 
 /**
  * The board paints Delete in the error fill with a chalk label. On this scheme's
@@ -659,6 +666,17 @@ const ModelIdentity = ({
   // this device outranks the blurb the catalogue repeats on every row. The
   // description stays searchable either way.
   const line = noteText ?? description;
+  const intl = useIntl();
+  // The name is the button's label, and the row's machine facts sit inside it as
+  // text a label replaces. Describing the control with them keeps the warning
+  // and the recommendation audible without lengthening the label.
+  const describeId = useId();
+  const describedBy = [
+    noteText,
+    recommended ? intl.formatMessage({ defaultMessage: "Recommended" }) : null,
+  ]
+    .filter(Boolean)
+    .join(". ");
   const content = (
     <Stack spacing="2px" sx={{ minWidth: 0 }}>
       <ModelNameLine
@@ -709,6 +727,7 @@ const ModelIdentity = ({
       component="button"
       type="button"
       aria-label={selectLabel}
+      aria-describedby={describedBy ? describeId : undefined}
       onClick={onSelect}
       sx={{
         appearance: "none",
@@ -733,6 +752,11 @@ const ModelIdentity = ({
       }}
     >
       {content}
+      {describedBy ? (
+        <Box component="span" id={describeId} sx={visuallyHidden}>
+          {describedBy}
+        </Box>
+      ) : null}
     </Box>
   );
 };

@@ -46,6 +46,11 @@ export type LocalTranscriptionSidecarManager = {
     preferGpu: boolean;
     onProgress?: (snapshot: LocalSidecarDownloadSnapshot) => void;
   }): Promise<LocalSidecarModelStatus | null>;
+  /**
+   * Whether another caller is waiting on this model's transfer. The sidecar runs
+   * one job per model, so a cancel stops it for every caller.
+   */
+  hasOtherDownloadConsumer(model: LocalWhisperModel): boolean;
   pauseModelDownload(options: {
     model: LocalWhisperModel;
     preferGpu: boolean;
@@ -75,6 +80,12 @@ class LocalTranscriptionSidecarFacade implements LocalTranscriptionSidecarManage
     LocalWhisperModel,
     LocalTranscriptionSidecar
   >();
+  /**
+   * Counts the callers waiting on a model's download. The sidecar runs one job
+   * per model, so a second caller joins the first; cancelling that job stops it
+   * for every caller, which is why a caller must ask before it cancels.
+   */
+  private downloadConsumers = new Map<LocalWhisperModel, number>();
 
   /**
    * Detects whether the machine actually has a GPU the transcription sidecar
@@ -184,6 +195,10 @@ class LocalTranscriptionSidecarFacade implements LocalTranscriptionSidecarManage
     const sidecar =
       this.downloadOwners.get(model) ?? (await this.resolveRuntime(preferGpu));
     this.downloadOwners.set(model, sidecar);
+    this.downloadConsumers.set(
+      model,
+      (this.downloadConsumers.get(model) ?? 0) + 1,
+    );
 
     try {
       const status = await sidecar.downloadModel(model, onProgress);
@@ -194,7 +209,23 @@ class LocalTranscriptionSidecarFacade implements LocalTranscriptionSidecarManage
     } catch (error) {
       this.downloadOwners.delete(model);
       throw error;
+    } finally {
+      const remaining = (this.downloadConsumers.get(model) ?? 1) - 1;
+      if (remaining > 0) {
+        this.downloadConsumers.set(model, remaining);
+      } else {
+        this.downloadConsumers.delete(model);
+      }
     }
+  }
+
+  /**
+   * Whether a caller other than the one asking is also waiting on this model's
+   * download. A shared transfer belongs to every caller, so one of them must
+   * not cancel it.
+   */
+  hasOtherDownloadConsumer(model: LocalWhisperModel): boolean {
+    return (this.downloadConsumers.get(model) ?? 0) > 1;
   }
 
   async pauseModelDownload({

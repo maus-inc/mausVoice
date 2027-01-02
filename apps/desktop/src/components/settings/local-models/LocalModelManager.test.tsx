@@ -459,6 +459,16 @@ describe("LocalModelManager", () => {
     expect(mocks.selectModel).toHaveBeenCalledWith("base");
   });
 
+  it("names the retry action when a transfer failed", async () => {
+    await retire();
+    ({ container } = await rerender({ downloads: { tiny: "failed" } }));
+
+    expect(buttonWithText(container, "Retry")).toBeDefined();
+    // The pill reads Retry, so the control's name must not still say Download.
+    expect(buttonLabelled(container, "Retry Whisper Tiny")).toBeDefined();
+    expect(buttonLabelled(container, "Download Whisper Tiny")).toBeUndefined();
+  });
+
   it("never routes a nested action through model selection", async () => {
     const download = buttonLabelled(container, "Download Whisper Base");
     expect(download).toBeDefined();
@@ -841,12 +851,7 @@ describe("LocalModelManager", () => {
     });
     ({ container } = await renderManager());
 
-    const row = Array.from(container.querySelectorAll("div")).find((element) =>
-      element.textContent?.startsWith("Whisper Base"),
-    );
-    const del = row
-      ? buttonLabelled(row as HTMLElement, "Delete Whisper Base")
-      : undefined;
+    const del = buttonLabelled(container as HTMLElement, "Delete Whisper Base");
     expect(del).toBeDefined();
     await act(async () => {
       del?.click();

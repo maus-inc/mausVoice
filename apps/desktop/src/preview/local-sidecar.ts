@@ -13,23 +13,19 @@ import {
 } from "../utils/local-transcription.utils";
 
 /**
- * The row states the simulated desktop starts from, so a capture shows the
- * catalogue's real states instead of ten rows that never finish checking.
+ * The row states the simulated desktop starts from.
  *
- * Every entry names the state the sidecar would report. A model listed here as
- * downloading keeps a progress bar that moves, so a recording of the surface
- * shows the bar it exists to show.
+ * Only installed states are seeded. The manager contract has no read path for a
+ * transfer, so a seeded download or pause would never reach the catalogue: the
+ * store's transfer map fills from download, pause and cancel calls, and the
+ * status read answers `downloaded` alone. A capture of a running transfer starts
+ * one by pressing Download, which is the same path a person takes.
  */
-type SeededState =
-  | { kind: "installed" }
-  | { kind: "downloading"; progress: number }
-  | { kind: "paused"; progress: number };
+type SeededState = { kind: "installed" };
 
 const initialSeed = (): Partial<Record<LocalWhisperModel, SeededState>> => ({
   tiny: { kind: "installed" },
   base: { kind: "installed" },
-  "sense-voice": { kind: "downloading", progress: 0.42 },
-  small: { kind: "paused", progress: 0.68 },
 });
 
 const status = (
@@ -44,30 +40,21 @@ const status = (
   validationError: null,
 });
 
-const SNAPSHOT_STATUS: Record<
-  SeededState["kind"],
-  LocalSidecarDownloadSnapshot["status"]
-> = {
-  installed: "completed",
-  downloading: "running",
-  paused: "paused",
-};
-
 const snapshot = (
   model: LocalWhisperModel,
-  state: SeededState,
-): LocalSidecarDownloadSnapshot => {
-  const progress = state.kind === "installed" ? 1 : state.progress;
-  return {
-    jobId: `preview-${model}`,
-    model,
-    status: SNAPSHOT_STATUS[state.kind],
-    bytesDownloaded: Math.round(localModelFileBytes(model) * progress),
-    totalBytes: localModelFileBytes(model),
-    progress,
-    error: null,
-  };
-};
+  state: {
+    status: LocalSidecarDownloadSnapshot["status"];
+    progress: number;
+  },
+): LocalSidecarDownloadSnapshot => ({
+  jobId: `preview-${model}`,
+  model,
+  status: state.status,
+  bytesDownloaded: Math.round(localModelFileBytes(model) * state.progress),
+  totalBytes: localModelFileBytes(model),
+  progress: state.progress,
+  error: null,
+});
 
 const refused = (what: string): never => {
   throw new Error(`The simulated desktop does not ${what}.`);
@@ -87,6 +74,19 @@ export const installPreviewLocalSidecar = (): void => {
   // A fresh seed per install, so the toolbar's reset shows the same states it
   // showed on the first boot.
   const SEED = initialSeed();
+  // Each transfer owns its model until it settles. Pause, cancel and delete
+  // bump the counter, so a loop already inside its wait cannot write progress
+  // over the state the person just asked for, nor install the model afterwards.
+  const attempts = new Map<LocalWhisperModel, number>();
+  const progressByModel = new Map<LocalWhisperModel, number>();
+  const supersede = (model: LocalWhisperModel): void => {
+    attempts.set(model, (attempts.get(model) ?? 0) + 1);
+  };
+  const currentProgress = (model: LocalWhisperModel): number =>
+    progressByModel.get(model) ?? 0;
+  const isInstalled = (model: LocalWhisperModel): boolean =>
+    SEED[model] !== undefined;
+
   const manager: LocalTranscriptionSidecarManager = {
     listAvailableDevices: async () => [{ id: "cpu", name: "CPU", mode: "cpu" }],
     getBaseUrl: async () => "http://127.0.0.1:0",
@@ -94,37 +94,46 @@ export const installPreviewLocalSidecar = (): void => {
     prepareVoiceActivation: async () => undefined,
     listModelStatuses: async ({ models = LOCAL_WHISPER_MODELS }) =>
       Object.fromEntries(
-        models.map((model) => {
-          const seeded = SEED[model];
-          return [model, status(model, seeded?.kind === "installed")] as const;
-        }),
+        models.map((model) => [model, status(model, isInstalled(model))]),
       ) as Record<LocalWhisperModel, LocalSidecarModelStatus>,
-    getModelStatus: async ({ model }) =>
-      status(model, SEED[model]?.kind === "installed"),
+    getModelStatus: async ({ model }) => status(model, isInstalled(model)),
+    // Nothing else in the simulated desktop waits on a transfer, so a cancel
+    // there stops only the caller that asked for it.
+    hasOtherDownloadConsumer: () => false,
     downloadModel: async ({ model, onProgress }) => {
+      const attempt = (attempts.get(model) ?? 0) + 1;
+      attempts.set(model, attempt);
       for (let step = 1; step <= 5; step += 1) {
-        const progress = Math.min(1, step / 5);
-        SEED[model] = { kind: "downloading", progress };
-        onProgress?.(snapshot(model, { kind: "downloading", progress }));
+        const progress = step / 5;
+        progressByModel.set(model, progress);
+        onProgress?.(snapshot(model, { status: "running", progress }));
         await new Promise((resolve) => setTimeout(resolve, 400));
+        if (attempts.get(model) !== attempt) {
+          return status(model, false);
+        }
       }
       SEED[model] = { kind: "installed" };
+      progressByModel.delete(model);
       return status(model, true);
     },
     pauseModelDownload: async ({ model }) => {
-      const state: SeededState = { kind: "paused", progress: 0.5 };
-      SEED[model] = state;
-      return snapshot(model, state);
+      supersede(model);
+      return snapshot(model, {
+        status: "paused",
+        progress: currentProgress(model),
+      });
     },
     cancelModelDownload: async ({ model }) => {
+      supersede(model);
+      const progress = currentProgress(model);
       delete SEED[model];
-      return {
-        ...snapshot(model, { kind: "downloading", progress: 0 }),
-        status: "canceled",
-      };
+      progressByModel.delete(model);
+      return snapshot(model, { status: "canceled", progress });
     },
     deleteModel: async ({ model }) => {
+      supersede(model);
       delete SEED[model];
+      progressByModel.delete(model);
       return status(model, false);
     },
     transcribe: async () => refused("run transcription"),
