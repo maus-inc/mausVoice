@@ -59,16 +59,16 @@ it("reproduces a committed microphone preference whose response was rejected", a
 it("reproduces a detached late preference commit after the recovery read and a later save", async () => {
   let stored = createDefaultPreferences();
   let detached: UserPreferences | undefined;
-  mocks.get.mockImplementation(async () => structuredClone(stored));
+  mocks.get.mockImplementation(() => Promise.resolve(structuredClone(stored)));
   mocks.save
-    .mockImplementationOnce(async (value) => {
+    .mockImplementationOnce((value) => {
       // Model an IPC rejection that did not cancel work on the native side.
       detached = structuredClone(value);
-      throw new Error("synthetic detached response");
+      return Promise.reject(new Error("synthetic detached response"));
     })
-    .mockImplementation(async (value) => {
+    .mockImplementation((value) => {
       stored = structuredClone(value);
-      return structuredClone(value);
+      return Promise.resolve(structuredClone(value));
     });
 
   await expect(setPreferredMicrophone("First microphone")).rejects.toThrow(
@@ -77,8 +77,8 @@ it("reproduces a detached late preference commit after the recovery read and a l
   expect(mocks.get).toHaveBeenCalledTimes(1); // Recovery read predates settlement.
   await setPreferredMicrophone("Second microphone");
   expect(stored.preferredMicrophone).toBe("Second microphone");
-  expect(detached).toBeDefined();
-  stored = structuredClone(detached!); // The old native work settles last.
+  if (!detached) throw new Error("the rejected save never reached the mock");
+  stored = structuredClone(detached); // The old native work settles last.
   expect(stored.preferredMicrophone).toBe("First microphone");
   expect(getAppState().userPrefs?.preferredMicrophone).toBe(
     "Second microphone",

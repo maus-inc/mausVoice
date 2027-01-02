@@ -76,8 +76,8 @@ describe("user and preference local-data clear & i18n guards", () => {
     userPrefsRepoMock.getUserPreferences.mockImplementation(() =>
       Promise.resolve(getAppState().userPrefs),
     );
-    userPrefsRepoMock.setUserPreferences.mockImplementation(
-      async (prefs) => prefs,
+    userPrefsRepoMock.setUserPreferences.mockImplementation((prefs) =>
+      Promise.resolve(prefs),
     );
   });
 
