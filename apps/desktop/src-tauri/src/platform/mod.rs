@@ -342,9 +342,13 @@ impl SavedClipboard {
 ///
 /// X11 and Wayland give clipboard content to a single owning process, so the
 /// rule this enforces is the platform's own. It is generic and free of any
-/// clipboard call so the rule can be tested without a display.
+/// clipboard call so the rule can be tested without a display. Only Linux and
+/// the tests use it, because everywhere else the operating system owns the
+/// content once it is set.
+#[cfg(any(target_os = "linux", test))]
 pub struct SingleOwnerSlot<T>(std::sync::Mutex<Option<T>>);
 
+#[cfg(any(target_os = "linux", test))]
 impl<T> SingleOwnerSlot<T> {
     pub const fn new() -> Self {
         Self(std::sync::Mutex::new(None))
@@ -374,6 +378,7 @@ impl<T> SingleOwnerSlot<T> {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
 impl<T> Default for SingleOwnerSlot<T> {
     fn default() -> Self {
         Self::new()
