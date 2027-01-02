@@ -85,7 +85,7 @@ class LocalTranscriptionSidecarFacade implements LocalTranscriptionSidecarManage
    * per model, so a second caller joins the first; cancelling that job stops it
    * for every caller, which is why a caller must ask before it cancels.
    */
-  private downloadConsumers = new Map<LocalWhisperModel, number>();
+  private readonly downloadConsumers = new Map<LocalWhisperModel, number>();
 
   /**
    * Detects whether the machine actually has a GPU the transcription sidecar

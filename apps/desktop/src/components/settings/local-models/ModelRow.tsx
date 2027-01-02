@@ -631,6 +631,70 @@ const ModelNameLine = ({
 );
 
 /**
+ * The purpose line, with whatever trails it. A block wrapper inherits the line
+ * box and stands taller than the control it holds, so the trailing slot is flex
+ * and keeps every row the same height.
+ */
+const ModelPurposeLine = ({
+  line,
+  hasNote,
+  trailing,
+}: {
+  line: string;
+  hasNote: boolean;
+  trailing?: React.ReactNode;
+}) => (
+  <Stack
+    direction="row"
+    useFlexGap
+    spacing="6px"
+    sx={{ alignItems: "baseline", minWidth: 0 }}
+  >
+    <Typography
+      variant="bodySmall"
+      component="p"
+      sx={{
+        m: 0,
+        minWidth: 0,
+        color: hasNote ? "inherit" : "text.secondary",
+        lineHeight: 1.3,
+        whiteSpace: "nowrap",
+        overflow: "hidden",
+        textOverflow: "ellipsis",
+      }}
+    >
+      {line}
+    </Typography>
+    {trailing ? (
+      <Box sx={{ flexShrink: 0, display: "flex", alignItems: "center" }}>
+        {trailing}
+      </Box>
+    ) : null}
+  </Stack>
+);
+
+/**
+ * The sentence that describes the selection control. The name is the button's
+ * label, and the row's machine facts sit inside it as text a label replaces, so
+ * describing the control with them keeps the warning and the recommendation
+ * audible without lengthening the label.
+ */
+const useIdentityDescription = (
+  noteText: string | null,
+  recommended: boolean,
+): { describeId: string; describedBy: string } => {
+  const intl = useIntl();
+  const describeId = useId();
+  const describedBy = [
+    noteText,
+    recommended ? intl.formatMessage({ defaultMessage: "Recommended" }) : null,
+  ]
+    .filter(Boolean)
+    .join(". ");
+  return { describeId, describedBy };
+};
+
+/**
  * The name and the one-line purpose, or the same content as a native button
  * when the model can become active. Download, pause, resume, cancel and delete
  * are siblings of that button rather than children, which is what keeps them
@@ -662,21 +726,13 @@ const ModelIdentity = ({
   onSelect: () => void;
   trailing?: React.ReactNode;
 }) => {
+  const { describeId, describedBy } = useIdentityDescription(
+    noteText,
+    recommended,
+  );
   // The machine fits fewer models than the catalogue lists, so a warning about
   // this device outranks the blurb the catalogue repeats on every row. The
   // description stays searchable either way.
-  const line = noteText ?? description;
-  const intl = useIntl();
-  // The name is the button's label, and the row's machine facts sit inside it as
-  // text a label replaces. Describing the control with them keeps the warning
-  // and the recommendation audible without lengthening the label.
-  const describeId = useId();
-  const describedBy = [
-    noteText,
-    recommended ? intl.formatMessage({ defaultMessage: "Recommended" }) : null,
-  ]
-    .filter(Boolean)
-    .join(". ");
   const content = (
     <Stack spacing="2px" sx={{ minWidth: 0 }}>
       <ModelNameLine
@@ -686,36 +742,11 @@ const ModelIdentity = ({
         hasNote={hasNote}
         fitLevel={fitLevel}
       />
-      <Stack
-        direction="row"
-        useFlexGap
-        spacing="6px"
-        sx={{ alignItems: "baseline", minWidth: 0 }}
-      >
-        <Typography
-          variant="bodySmall"
-          component="p"
-          sx={{
-            m: 0,
-            minWidth: 0,
-            color: noteText ? "inherit" : "text.secondary",
-            lineHeight: 1.3,
-            whiteSpace: "nowrap",
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-          }}
-        >
-          {line}
-        </Typography>
-        {trailing ? (
-          // Flex, not the default block: a block wrapper inherits the line
-          // box and stands 23.25 px tall around a 17 px control, which is
-          // what pushed failure rows 3 px past every other row.
-          <Box sx={{ flexShrink: 0, display: "flex", alignItems: "center" }}>
-            {trailing}
-          </Box>
-        ) : null}
-      </Stack>
+      <ModelPurposeLine
+        line={noteText ?? description}
+        hasNote={hasNote}
+        trailing={trailing}
+      />
     </Stack>
   );
 

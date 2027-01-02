@@ -1038,8 +1038,11 @@ export const requestLocalTranscriptionModelDelete = (
     // keeps the window between the two from accepting a second request.
     clearDeletePendingFlag(model);
     pendingModelDeletes.delete(model);
-    // Never rejects: the delete reports its own failure through the snackbar.
-    runModelDelete(model);
+    runModelDelete(model).catch((error: unknown) => {
+      // The delete reports its own failures, so a rejection here means it could
+      // not start at all. Say so rather than drop an accepted request.
+      showErrorSnackbar(toErrorMessage(error));
+    });
   }, MODEL_DELETE_UNDO_MS);
   pendingModelDeletes.set(model, timer);
 
