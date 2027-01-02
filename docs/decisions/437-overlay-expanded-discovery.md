@@ -86,7 +86,7 @@ call site is not an inspected surface.
 | `apps/desktop/src/components/settings/ShortcutsDialog.tsx` | `Dialog:181` (jsx) |
 | `apps/desktop/src/components/settings/StyleHotkeysDialog.tsx` | `Dialog:584` (jsx) |
 | `apps/desktop/src/components/settings/UpdateChannelSetting.tsx` | `ConfirmDialog:177` (jsx) |
-| `apps/desktop/src/components/settings/VoiceActivationSettingsSection.tsx` | `ConfirmDialog:1661` (jsx), `SettingSelect:2027` (jsx), `Dialog:2227` (jsx), `VoiceActivationDialog:2478` (jsx) |
+| `apps/desktop/src/components/settings/VoiceActivationSettingsSection.tsx` | `ConfirmDialog:2060` (jsx), `SettingSelect:2452` (jsx), `Dialog:2652` (jsx), `VoiceActivationDialog:2903` (jsx) |
 | `apps/desktop/src/components/settings/pages/AppearanceSettingsPage.tsx` | `PartyPopper:205` (jsx) |
 | `apps/desktop/src/components/settings/pages/DictationSettingsPage.tsx` | `SettingSelect:323` (jsx) |
 | `apps/desktop/src/components/settings/pages/PrivacyDataSettingsPage.tsx` | `ConfirmDialog:253` (jsx) |
