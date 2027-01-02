@@ -184,6 +184,38 @@ const settledWhileCancelling = new Map<
   { attempt: symbol; settled: SettledTransfer }
 >();
 
+/**
+ * How long a delete waits before the files go, so a misclick costs nothing.
+ *
+ * The same number is the snackbar's duration and the action's deadline, so the
+ * Undo button and the timer cannot disagree about when the window closes.
+ */
+export const MODEL_DELETE_UNDO_MS = 5000;
+
+/**
+ * Deletes waiting out their undo window, keyed by model.
+ *
+ * The timer lives here rather than in component state because the row, the
+ * dialog and the settings page can all unmount before it fires. A quit inside
+ * the window leaves the files on disk, and the next status read reports the
+ * model installed, which is what "the delete never happened" has to mean.
+ */
+const pendingModelDeletes = new Map<
+  LocalWhisperModel,
+  ReturnType<typeof setTimeout>
+>();
+
+const clearDeletePendingFlag = (model: LocalWhisperModel): void => {
+  produceAppState((draft) => {
+    draft.settings.aiTranscription.localModelManagement.modelDeletes[model] =
+      false;
+  });
+};
+
+/** Whether a delete for this model is still inside its undo window. */
+const hasPendingModelDelete = (model: LocalWhisperModel): boolean =>
+  pendingModelDeletes.has(model);
+
 const settledTransfer = (
   finalStatus: LocalSidecarModelStatus | null,
 ): SettledTransfer => {
@@ -481,28 +513,39 @@ const settleFailedDownload = async (
   );
 };
 
+/**
+ * Whether a download may start for this model.
+ *
+ * A delete inside its undo window owns the files, so a transfer must not start
+ * underneath it and land on bytes the delete is about to remove. A transfer
+ * already running owns them too.
+ */
+const canStartLocalTranscriptionDownload = (
+  state: AppState,
+  model: LocalWhisperModel,
+): boolean => {
+  if (getEffectiveTranscriptionMode(state) !== "local") {
+    return false;
+  }
+  const management = state.settings.aiTranscription.localModelManagement;
+  if (management.modelDeletes[model] || hasPendingModelDelete(model)) {
+    return false;
+  }
+  return !isLocalTranscriptionModelDownloadInProgress(
+    management.modelDownloads[model],
+  );
+};
+
 export const downloadLocalTranscriptionModel = async (
   model: LocalWhisperModel,
 ): Promise<void> => {
   const state = getAppState();
-  if (getEffectiveTranscriptionMode(state) !== "local") {
-    return;
-  }
-
-  // A delete inside its undo window owns the model, so a download must not
-  // start underneath it and land on files the delete is about to remove.
-  if (
-    state.settings.aiTranscription.localModelManagement.modelDeletes[model] ||
-    hasPendingModelDelete(model)
-  ) {
+  if (!canStartLocalTranscriptionDownload(state, model)) {
     return;
   }
 
   const existingDownload =
     state.settings.aiTranscription.localModelManagement.modelDownloads[model];
-  if (isLocalTranscriptionModelDownloadInProgress(existingDownload)) {
-    return;
-  }
   // A resume starts from the paused snapshot the row already shows, so a
   // request that rejects before its first progress tick leaves that snapshot
   // in place and has to be reported rather than read as a pause.
@@ -941,37 +984,20 @@ const runModelDelete = async (
     });
   }
 };
-/**
- * How long a delete waits before the files go, so a misclick costs nothing.
- *
- * The same number is the snackbar's duration and the action's deadline, so the
- * Undo button and the timer cannot disagree about when the window closes.
- */
-export const MODEL_DELETE_UNDO_MS = 5000;
 
-/**
- * Deletes waiting out their undo window, keyed by model.
- *
- * The timer lives here rather than in component state because the row, the
- * dialog and the settings page can all unmount before it fires. A quit inside
- * the window leaves the files on disk, and the next status read reports the
- * model installed, which is what "the delete never happened" has to mean.
- */
-const pendingModelDeletes = new Map<
-  LocalWhisperModel,
-  ReturnType<typeof setTimeout>
->();
-
-const clearDeletePendingFlag = (model: LocalWhisperModel): void => {
-  produceAppState((draft) => {
-    draft.settings.aiTranscription.localModelManagement.modelDeletes[model] =
-      false;
-  });
+/** Cancels a pending delete and puts the row back. Returns false if none. */
+export const undoLocalTranscriptionModelDelete = (
+  model: LocalWhisperModel,
+): boolean => {
+  const timer = pendingModelDeletes.get(model);
+  if (timer === undefined) {
+    return false;
+  }
+  clearTimeout(timer);
+  pendingModelDeletes.delete(model);
+  clearDeletePendingFlag(model);
+  return true;
 };
-
-/** Whether a delete for this model is still inside its undo window. */
-const hasPendingModelDelete = (model: LocalWhisperModel): boolean =>
-  pendingModelDeletes.has(model);
 
 /**
  * Asks for a model to be deleted after the undo window, and offers Undo.
@@ -1011,9 +1037,9 @@ export const requestLocalTranscriptionModelDelete = (
     // first and set again by the delete itself. Clearing it before the call
     // keeps the window between the two from accepting a second request.
     clearDeletePendingFlag(model);
-    const deletion = runModelDelete(model);
     pendingModelDeletes.delete(model);
-    void deletion;
+    // Never rejects: the delete reports its own failure through the snackbar.
+    runModelDelete(model);
   }, MODEL_DELETE_UNDO_MS);
   pendingModelDeletes.set(model, timer);
 
@@ -1030,19 +1056,5 @@ export const requestLocalTranscriptionModelDelete = (
       },
     },
   });
-  return true;
-};
-
-/** Cancels a pending delete and puts the row back. Returns false if none. */
-export const undoLocalTranscriptionModelDelete = (
-  model: LocalWhisperModel,
-): boolean => {
-  const timer = pendingModelDeletes.get(model);
-  if (timer === undefined) {
-    return false;
-  }
-  clearTimeout(timer);
-  pendingModelDeletes.delete(model);
-  clearDeletePendingFlag(model);
   return true;
 };

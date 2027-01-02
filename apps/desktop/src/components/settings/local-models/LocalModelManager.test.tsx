@@ -702,6 +702,9 @@ describe("LocalModelManager", () => {
 
   it("scans again when a status map lands while the first scan is running", async () => {
     await retire();
+    // The default mount ran a scan of its own, so its call would be read as
+    // this test's first scan and shift every arrival by one.
+    mocks.fallback.mockClear();
     seed({
       statuses: {
         tiny: status("tiny", {

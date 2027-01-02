@@ -164,7 +164,11 @@ export const HardwareSummary = ({
                     ...rowFocusRingSx,
                   }}
                 >
-                  <Tooltip title={<GpuScopeNote />} placement="top">
+                  <Tooltip
+                    title={<GpuScopeNote />}
+                    placement="top"
+                    describeChild
+                  >
                     <Stack
                       component="span"
                       sx={{ display: "inline-flex", minWidth: 0 }}
