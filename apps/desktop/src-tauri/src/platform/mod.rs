@@ -312,18 +312,131 @@ impl SavedClipboard {
         Self::Empty
     }
 
+    /// Put the saved contents back, keeping them readable afterwards.
+    ///
+    /// arboard's platform notes state that on X11 and Wayland the content is
+    /// hosted by the process that last set it, so an instance dropped at the end
+    /// of this call takes the restored content with it. That is why the restore
+    /// hands the instance to the process-wide hold rather than letting it fall
+    /// out of scope.
     pub fn restore(self) {
-        if let Ok(mut cb) = arboard::Clipboard::new() {
-            match self {
-                Self::Text(text) => {
-                    let _ = cb.set_text(text);
-                }
-                Self::Image(image) => {
-                    let _ = cb.set_image(image);
-                }
-                Self::Empty => {}
-            }
+        if matches!(self, Self::Empty) {
+            return;
         }
+        let Ok(mut clipboard) = arboard::Clipboard::new() else {
+            return;
+        };
+        let restored = match self {
+            Self::Text(text) => clipboard.set_text(text),
+            Self::Image(image) => clipboard.set_image(image),
+            Self::Empty => return,
+        };
+        if restored.is_err() {
+            return;
+        }
+        hold_clipboard(clipboard);
+    }
+}
+
+/// A slot that holds at most one value and hands back the one it displaced.
+///
+/// X11 and Wayland give clipboard content to a single owning process, so the
+/// rule this enforces is the platform's own. It is generic and free of any
+/// clipboard call so the rule can be tested without a display.
+pub struct SingleOwnerSlot<T>(std::sync::Mutex<Option<T>>);
+
+impl<T> SingleOwnerSlot<T> {
+    pub const fn new() -> Self {
+        Self(std::sync::Mutex::new(None))
+    }
+
+    /// Take `value` as the held one, returning whatever it displaced.
+    pub fn hold(&self, value: T) -> Option<T> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .replace(value)
+    }
+
+    /// Give up the held value and hand it back.
+    pub fn release(&self) -> Option<T> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+    }
+
+    pub fn is_held(&self) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_some()
+    }
+}
+
+impl<T> Default for SingleOwnerSlot<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(target_os = "linux")]
+static CLIPBOARD_HOLD: SingleOwnerSlot<arboard::Clipboard> = SingleOwnerSlot::new();
+
+/// Keep `clipboard` as the content this process hosts.
+///
+/// A no-op off Linux, where the operating system owns the content once it is
+/// set and the instance can be dropped immediately.
+pub fn hold_clipboard(clipboard: arboard::Clipboard) {
+    #[cfg(target_os = "linux")]
+    {
+        CLIPBOARD_HOLD.hold(clipboard);
+    }
+    #[cfg(not(target_os = "linux"))]
+    drop(clipboard);
+}
+
+/// Stop hosting the held content, so a restore can take over the slot.
+pub fn release_clipboard_hold() {
+    #[cfg(target_os = "linux")]
+    {
+        CLIPBOARD_HOLD.release();
+    }
+}
+
+#[cfg(test)]
+mod single_owner_slot_tests {
+    use super::SingleOwnerSlot;
+
+    #[test]
+    fn a_second_hold_displaces_the_first() {
+        let slot = SingleOwnerSlot::new();
+        assert_eq!(slot.hold("first"), None);
+        assert_eq!(slot.hold("second"), Some("first"));
+        assert!(slot.is_held());
+    }
+
+    #[test]
+    fn a_release_hands_the_value_back_once() {
+        let slot = SingleOwnerSlot::new();
+        slot.hold("held");
+        assert_eq!(slot.release(), Some("held"));
+        assert!(!slot.is_held());
+        assert_eq!(slot.release(), None);
+    }
+
+    #[test]
+    fn concurrent_holds_leave_exactly_one_owner() {
+        let slot = SingleOwnerSlot::new();
+        std::thread::scope(|scope| {
+            for index in 0..8 {
+                let slot = &slot;
+                scope.spawn(move || slot.hold(index));
+            }
+        });
+        assert!(slot.is_held());
+        assert!(slot.release().is_some());
+        assert!(!slot.is_held());
     }
 }
 

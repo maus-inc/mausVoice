@@ -2,10 +2,7 @@ use crate::platform::linux::keystroke::KeystrokeFailure;
 use crate::platform::paste_keybind::{parse_paste_keystroke, PasteKeystroke};
 use crate::platform::PasteTextError;
 use std::process::Command;
-use std::sync::Mutex;
 use std::{thread, time::Duration};
-
-static CLIPBOARD_HOLD: Mutex<Option<arboard::Clipboard>> = Mutex::new(None);
 
 pub(crate) fn clipboard_get() -> Result<String, String> {
     arboard::Clipboard::new()
@@ -18,8 +15,7 @@ pub(crate) fn clipboard_set(text: &str) -> Result<(), String> {
         arboard::Clipboard::new().map_err(|err| format!("clipboard create failed: {err}"))?;
     cb.set_text(text.to_string())
         .map_err(|err| format!("clipboard set failed: {err}"))?;
-    let mut guard = CLIPBOARD_HOLD.lock().unwrap_or_else(|p| p.into_inner());
-    *guard = Some(cb);
+    crate::platform::hold_clipboard(cb);
     Ok(())
 }
 
