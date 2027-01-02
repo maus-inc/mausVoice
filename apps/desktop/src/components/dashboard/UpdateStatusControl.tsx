@@ -1,6 +1,5 @@
 import { Box, IconButton, Tooltip } from "@mui/material";
 import { useReducedMotion } from "framer-motion";
-import { useEffect, useRef, useState } from "react";
 import { ArrowUp, Check, CircleAlert, LoaderCircle } from "lucide-react";
 import { useIntl } from "react-intl";
 import { openUpdateDialog } from "../../actions/updater.actions";
@@ -233,21 +232,12 @@ export const UpdateStatusControl = () => {
     }
   })();
 
-  // Announced once per arrival at a state the person has to notice: the ready
-  // state waits for an idle moment, so it can sit in the rail unseen, and a
-  // failure is the only place the reason is stated. Progress is left out: it
-  // would speak on every percent.
-  const [announcement, setAnnouncement] = useState("");
-  const announcedStatus = useRef(status);
-  useEffect(() => {
-    if (announcedStatus.current === status) return;
-    announcedStatus.current = status;
-    if (status === "awaitingInstall" || status === "error") {
-      setAnnouncement(label);
-    } else {
-      setAnnouncement("");
-    }
-  }, [status, label]);
+  // Speaks only for the two states the person has to notice: the ready state
+  // waits for an idle moment, so it can sit in the rail unseen, and a failure is
+  // the only place the reason is stated. Progress is left out: it would speak on
+  // every percent.
+  const announcement =
+    status === "awaitingInstall" || status === "error" ? label : "";
 
   return (
     <>
