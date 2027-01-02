@@ -121,6 +121,46 @@ describe("pending transcription delete", () => {
     },
   );
 
+  it("fires the second schedule when a rescheduled undo window elapses", async () => {
+    vi.useFakeTimers();
+    const { scheduleTranscriptionDelete, undoTranscriptionDelete } =
+      await import("./pending-transcription-delete");
+
+    scheduleTranscriptionDelete(snapshot, 5000);
+    expect(undoTranscriptionDelete("t1")).toBe(true);
+    scheduleTranscriptionDelete(snapshot, 2000);
+    await vi.advanceTimersByTimeAsync(5000);
+
+    expect(deleteTranscription).toHaveBeenCalledTimes(1);
+    expect(deleteTranscription).toHaveBeenCalledWith("t1", expect.any(Object));
+  });
+
+  it("schedules one delete when the same row is scheduled twice", async () => {
+    vi.useFakeTimers();
+    const { scheduleTranscriptionDelete } =
+      await import("./pending-transcription-delete");
+
+    scheduleTranscriptionDelete(snapshot, 5000);
+    scheduleTranscriptionDelete(snapshot, 5000);
+    await vi.advanceTimersByTimeAsync(5000);
+
+    expect(deleteTranscription).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses an undo after the delete committed", async () => {
+    vi.useFakeTimers();
+    const { scheduleTranscriptionDelete, undoTranscriptionDelete } =
+      await import("./pending-transcription-delete");
+
+    scheduleTranscriptionDelete(snapshot, 1000);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(deleteTranscription).toHaveBeenCalledTimes(1);
+
+    expect(undoTranscriptionDelete("t1")).toBe(false);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(deleteTranscription).toHaveBeenCalledTimes(1);
+  });
+
   it("does not restore a pending snapshot into memory after clear starts", async () => {
     vi.useFakeTimers();
     const { beginLocalDataClear } = await import("./local-data-write-gate");
