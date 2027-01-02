@@ -66,7 +66,7 @@ export const ComponentPage = () => {
   return (
     <Box
       data-preview-component={entry.id}
-      sx={{ p: { xs: 2, md: 4 }, maxWidth: 1200 }}
+      sx={{ p: { xs: 2, md: 4 }, maxWidth: 1440 }}
     >
       <Button
         component={Link}
@@ -94,7 +94,10 @@ export const ComponentPage = () => {
         </Alert>
       )}
       <Grid container spacing={3}>
-        <Grid size={{ xs: 12, lg: 7.5 }}>
+        {/* `minWidth: 0` keeps this column allowed to be narrower than a demo
+            drawn at a fixed width, so the demo's own scroll container scrolls
+            instead of the frame running under the spec panel. */}
+        <Grid size={{ xs: 12, lg: 7.5, xl: 9 }} sx={{ minWidth: 0 }}>
           <Typography variant="titleSmall" sx={{ mb: 2 }}>
             States
           </Typography>
@@ -131,7 +134,7 @@ export const ComponentPage = () => {
             </Box>
           </Paper>
         </Grid>
-        <Grid size={{ xs: 12, lg: 4.5 }}>
+        <Grid size={{ xs: 12, lg: 4.5, xl: 3 }}>
           <Paper
             variant="flat"
             sx={{ p: 2.5, position: { lg: "sticky" }, top: 16 }}

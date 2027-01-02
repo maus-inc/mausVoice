@@ -1228,6 +1228,66 @@ export const REGISTRY: RegistryEntry[] = [
 
   // ─── Data display ───────────────────────────────────────────────
   {
+    id: "local-model-catalogue",
+    name: "Local model catalogue",
+    category: "data",
+    status: "recreated",
+    statusNote:
+      "Store-bound (Zustand plus the transcription sidecar). The masthead, row and comparative scale are prop-driven and rendered here for every state the sidecar can report, inside the shipped dialog frame.",
+    sources: [
+      `${D}components/settings/local-models/LocalModelManager.tsx`,
+      `${D}components/settings/local-models/ModelCatalogueHeader.tsx`,
+      `${D}components/settings/local-models/ModelRow.tsx`,
+      `${D}components/settings/local-models/ModelScale.tsx`,
+      `${D}components/settings/local-models/ModelProgressRing.tsx`,
+      `${D}components/settings/local-models/ModelMarks.tsx`,
+      `${D}components/settings/local-models/model-catalogue.ts`,
+    ],
+    usedIn: [
+      `${D}components/settings/AITranscriptionConfiguration.tsx`,
+      `${D}components/onboarding/ChooseTranscriptionForm.tsx`,
+    ],
+    demo: "local-models",
+    spec: [
+      {
+        key: "row-radius",
+        label: "Row radius",
+        type: "number",
+        default: 21,
+        unit: "px",
+        target: {
+          kind: "source",
+          file: `${D}components/settings/local-models/ModelRow.tsx`,
+        },
+        mapsTo: `${D}components/settings/local-models/ModelRow.tsx → ROW_RADIUS 21, the board's own corner curve`,
+      },
+      {
+        key: "row-gap",
+        label: "Row gap",
+        type: "number",
+        default: 8,
+        unit: "px",
+        target: {
+          kind: "source",
+          file: `${D}components/settings/local-models/ModelCatalogueList.tsx`,
+        },
+        mapsTo: `${D}components/settings/local-models/ModelCatalogueList.tsx → Stack spacing 8px between rows`,
+      },
+      {
+        key: "scale-steps",
+        label: "Scale steps (docs)",
+        type: "text",
+        default: "6 segments",
+        target: {
+          kind: "source",
+          file: `${D}components/settings/local-models/ModelScale.tsx`,
+        },
+        mapsTo: `${D}components/settings/local-models/ModelScale.tsx → SCALE_STEPS 6, relative ranking from the shipped model descriptions — patch-only`,
+        patch: `const SCALE_STEPS = 6; // filled steps = ranking, not a measurement`,
+      },
+    ],
+  },
+  {
     id: "home-heatmap",
     name: "Activity heatmap",
     category: "data",

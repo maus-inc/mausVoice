@@ -42,6 +42,7 @@ import { Keycap3dDemo } from "./keycap";
 import { LayoutDemo, TitlebarDemo } from "./layout";
 import { ScrollAreaDemo } from "./scroll-area";
 import { LocalStyleDemo, SettingsRowDemo } from "./settings";
+import { LocalModelCatalogueDemo } from "./local-models";
 import { DashboardMenuDemo, MorphIconDemo } from "./navigation";
 import {
   AssistantPanelDemo,
@@ -54,6 +55,7 @@ import {
 
 export const DEMOS: Record<string, ComponentType> = {
   "backup-flow": BackupFlowDemo,
+  "local-models": LocalModelCatalogueDemo,
   "home-heatmap": HomeHeatmapDemo,
   "rolling-number": RollingNumberDemo,
   color: ColorDemo,

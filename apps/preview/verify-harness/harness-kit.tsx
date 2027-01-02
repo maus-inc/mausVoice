@@ -28,6 +28,10 @@ const ANSWERS: Record<string, unknown> = {
   os_type: "macos",
   listen: 0,
   emit: 0,
+  // Answered because the local catalogue prints the machine it will run on,
+  // and a capture that cannot read it draws "Device details unavailable"
+  // instead of the facts the fit warnings are derived from.
+  get_system_capabilities: { ramGb: 8, cpuCores: 8, gpus: [] },
 };
 
 /**

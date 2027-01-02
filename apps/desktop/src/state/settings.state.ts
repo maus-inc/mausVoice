@@ -11,7 +11,12 @@ import type {
   LocalSidecarModelStatus,
 } from "../sidecars";
 import {
+  isLocalModelUsable,
+  resolveLocalModelPresentation,
+} from "../utils/local-model-presentation";
+import {
   LOCAL_WHISPER_MODELS,
+  normalizeLocalWhisperModel,
   type LocalWhisperModel,
 } from "../utils/local-transcription.utils";
 import {
@@ -40,10 +45,20 @@ export type LocalTranscriptionModelManagementState = {
   modelStatuses: LocalTranscriptionModelStatusMap;
   modelStatusesLoading: boolean;
   modelStatusesLoaded: boolean;
+  /**
+   * Why the last status read failed, or null.
+   *
+   * A failed read leaves every row without a state, so the catalogue needs this
+   * to explain the blank rows and offer a retry. Without it the panel sits on
+   * "Checking status..." forever and the only way out is closing the dialog.
+   */
+  modelStatusesError: string | null;
   modelDownloads: Partial<
     Record<LocalWhisperModel, LocalSidecarDownloadSnapshot>
   >;
   modelDeletes: Partial<Record<LocalWhisperModel, boolean>>;
+  /** A selection-triggered validation is running for this model. */
+  modelSelectionValidations: Partial<Record<LocalWhisperModel, boolean>>;
 };
 
 export type SettingsTranscriptionState = {
@@ -146,24 +161,22 @@ export const isLocalTranscriptionModelDownloadInProgress = (
   return snapshot?.status === "pending" || snapshot?.status === "running";
 };
 
-export const isLocalTranscriptionModelDownloadPaused = (
-  snapshot: LocalSidecarDownloadSnapshot | undefined,
-): boolean => {
-  return snapshot?.status === "paused";
-};
-
 export const isLocalTranscriptionModelSelectable = (
   transcription: SettingsTranscriptionState,
   model: LocalWhisperModel,
-): boolean => {
-  const status = transcription.localModelManagement.modelStatuses[model];
-  // An unchecked model is selectable because selecting it triggers validation.
-  // A model that was checked and failed is not.
-  if (!status?.downloaded) {
-    return false;
-  }
-  return !status.checked || status.valid;
-};
+): boolean =>
+  isLocalModelUsable(
+    resolveLocalModelPresentation({
+      status: transcription.localModelManagement.modelStatuses[model] ?? null,
+      download: transcription.localModelManagement.modelDownloads[model],
+      deleting: Boolean(transcription.localModelManagement.modelDeletes[model]),
+      validating: Boolean(
+        transcription.localModelManagement.modelSelectionValidations[model],
+      ),
+      statusesLoaded: transcription.localModelManagement.modelStatusesLoaded,
+      active: normalizeLocalWhisperModel(transcription.modelSize) === model,
+    }),
+  );
 
 export const INITIAL_SETTINGS_STATE: SettingsState = {
   changePasswordDialogOpen: false,
@@ -198,8 +211,10 @@ export const INITIAL_SETTINGS_STATE: SettingsState = {
       modelStatuses: createEmptyLocalTranscriptionModelStatusMap(),
       modelStatusesLoading: false,
       modelStatusesLoaded: false,
+      modelStatusesError: null,
       modelDownloads: {},
       modelDeletes: {},
+      modelSelectionValidations: {},
     },
   },
   aiPostProcessing: {

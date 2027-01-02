@@ -20,6 +20,7 @@ import {
   installThemeSchemeGuard,
 } from "../utils/theme-transition.utils";
 import { PreviewApp } from "./PreviewApp";
+import { installPreviewLocalSidecar } from "./local-sidecar";
 import { applyPreviewScenario, previewScenarioFromLocation } from "./runtime";
 
 installGlobalErrorOverlay();
@@ -29,6 +30,7 @@ applyDomMutationGuards();
 installThemeCrossfadeProperties();
 installThemeSchemeGuard(THEME_COLOR_SCHEME_SELECTOR);
 applyPreviewScenario(previewScenarioFromLocation(window.location));
+installPreviewLocalSidecar();
 
 const rootElement = document.getElementById("root") as HTMLElement;
 const root = getOrCreateReactRoot(rootElement);

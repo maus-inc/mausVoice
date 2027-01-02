@@ -7,18 +7,24 @@ sidebar:
 
 Choose **Settings → AI and processing → AI transcription → Local**. Opening this panel starts the relevant loopback sidecar, discovers devices, and validates each model file. Every model remains listed; use its **Download** button before selecting it. Progress includes percentage and bytes when the server supplies a total.
 
-| UI label                 | ID                  | Displayed download |
-| ------------------------ | ------------------- | -----------------: |
-| NVIDIA Parakeet CTC 0.6B | `parakeet-ctc-0.6b` |             613 MB |
-| NVIDIA Parakeet TDT 0.6B | `parakeet-tdt-0.6b` |             670 MB |
-| NVIDIA Canary 1B         | `canary-1b`         |            1.03 GB |
-| SenseVoice (Multilingual)| `sense-voice`       |             226 MB |
-| Whisper Tiny             | `tiny`              |              77 MB |
-| Whisper Base             | `base`              |             148 MB |
-| Whisper Small            | `small`             |             488 MB |
-| Whisper Medium           | `medium`            |            1.53 GB |
-| Whisper Large v3 Turbo   | `turbo`             |             1.6 GB |
-| Whisper Large v3         | `large`             |             3.1 GB |
+| UI label                   | ID                  | Displayed download |
+| -------------------------- | ------------------- | -----------------: |
+| Whisper Tiny               | `tiny`              |              77 MB |
+| Whisper Base               | `base`              |             148 MB |
+| Whisper Small              | `small`             |             488 MB |
+| Whisper Medium             | `medium`            |            1.53 GB |
+| Whisper Large v3 Turbo     | `turbo`             |              1.6 GB |
+| Whisper Large v3           | `large`             |             3.1 GB |
+| NVIDIA Canary 1B           | `canary-1b`         |            1.03 GB |
+| NVIDIA Parakeet CTC 0.6B   | `parakeet-ctc-0.6b` |             613 MB |
+| NVIDIA Parakeet TDT 0.6B   | `parakeet-tdt-0.6b` |             670 MB |
+| SenseVoice (Multilingual)  | `sense-voice`       |             226 MB |
+
+The table follows the order the panel lists models in, smallest Whisper file first and the NVIDIA and sherpa models after it.
+
+The panel is one searchable catalogue. The search field filters the list as you type, and the header states how many models the current filter shows. Every row carries the same visible facts so two models can be compared without opening anything: the name and family mark, a one-line description or, on a machine the model is a poor fit for, a warning in its place, and two columns that rank speed and accuracy across the catalogue. The search also matches the model id, its family, the runtime that loads it, its displayed size, and the languages it covers, so `onnx` or `English` narrows the list even though those words are not printed in the row. Language labels are searched in the interface language, so the same query has to be typed in the language the app is set to. The speed and accuracy ranking is relative and comes from each model's documented strengths. It is not a benchmark, because the app ships no timing table for these models.
+
+The right column prints either the file size or the state the sidecar reported, never both, and the words are `Checking`, `Verifying`, `Downloading...`, `Paused`, `Deleting...`, `Downloaded`, `Unchecked`, `Failed`, `Won't run` or `Check failed`. Only a model that is not installed shows its size in that column; an installed one shows `Downloaded`, and the row marks the selected model with a check after the name. A row offers only the action that applies in its state, so a downloading model offers pause and cancel instead of download, and an installed model offers delete. A failure keeps its raw backend message behind a **Details** disclosure rather than printing it in the row. If the sidecar cannot answer at all, the panel says the local models could not be read and offers a **Retry** button, instead of leaving every row on `Checking`.
 
 See [Local speech models](./local-speech-models/) for a side-by-side of the Whisper and ONNX families and a walkthrough of pause, resume, and cancel during downloads.
 
@@ -26,7 +32,7 @@ The three NVIDIA models run through ONNX Runtime (Parakeet CTC/TDT 0.6B and Cana
 
 A model is selectable only when its status says both downloaded and valid. Validation loads the model through its runtime (whisper.cpp for GGML, ONNX Runtime for Parakeet/Canary, sherpa-onnx for SenseVoice), so a corrupt or incompatible file is not treated as ready. The runtime also attempts to download an active missing model automatically, but doing that at dictation start can create a long, poorly timed wait; download and verify it in Settings first.
 
-**Delete** removes the model file (or, for ONNX and sherpa-onnx models, the model's artifact directory). If the deleted model was selected, the UI chooses the first remaining valid model in displayed order. If none remains, download one before the next dictation. Keep more free space than the displayed file size for partial downloads, companion artifacts, and filesystem overhead.
+**Delete** removes the model file (or, for ONNX and sherpa-onnx models, the model's artifact directory). If the deleted model was selected, the app picks a replacement from its own preference order, which tries the low-latency CPU models before the Whisper sizes, so the replacement is not always the first valid row on screen. The row that becomes active shows as selected. If none remains, download one before the next dictation. Keep more free space than the displayed file size for partial downloads, companion artifacts, and filesystem overhead.
 
 ## Manual placement (advanced)
 

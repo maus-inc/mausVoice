@@ -25,12 +25,58 @@ export type {
   LocalSidecarModelStatus,
 } from "./local-transcription.sidecar";
 
-class LocalTranscriptionSidecarFacade {
-  private cpuSidecar = new LocalTranscriptionSidecar("cpu");
-  private gpuSidecar = new LocalTranscriptionSidecar("gpu");
+/** What the renderer asks of the transcription sidecar, whoever implements it. */
+export type LocalTranscriptionSidecarManager = {
+  listAvailableDevices(): Promise<LocalSidecarDevice[]>;
+  getBaseUrl(): Promise<string>;
+  acquireActivationLease(): Promise<() => void>;
+  prepareVoiceActivation(): Promise<void>;
+  listModelStatuses(options: {
+    preferGpu: boolean;
+    validate?: boolean;
+    models?: LocalWhisperModel[];
+  }): Promise<Record<LocalWhisperModel, LocalSidecarModelStatus>>;
+  getModelStatus(options: {
+    model: LocalWhisperModel;
+    preferGpu: boolean;
+    validate?: boolean;
+  }): Promise<LocalSidecarModelStatus>;
+  downloadModel(options: {
+    model: LocalWhisperModel;
+    preferGpu: boolean;
+    onProgress?: (snapshot: LocalSidecarDownloadSnapshot) => void;
+  }): Promise<LocalSidecarModelStatus | null>;
+  /**
+   * Whether another caller is waiting on this model's transfer. The sidecar runs
+   * one job per model, so a cancel stops it for every caller.
+   */
+  hasOtherDownloadConsumer(model: LocalWhisperModel): boolean;
+  pauseModelDownload(options: {
+    model: LocalWhisperModel;
+    preferGpu: boolean;
+  }): Promise<LocalSidecarDownloadSnapshot>;
+  cancelModelDownload(options: {
+    model: LocalWhisperModel;
+    preferGpu: boolean;
+  }): Promise<LocalSidecarDownloadSnapshot>;
+  deleteModel(options: {
+    model: LocalWhisperModel;
+    preferGpu: boolean;
+  }): Promise<LocalSidecarModelStatus>;
+  transcribe(
+    input: LocalSidecarTranscribeInput,
+  ): Promise<LocalSidecarTranscribeOutput>;
+  createStreamingSession(
+    input: LocalSidecarStreamingSessionInput,
+  ): Promise<LocalSidecarStreamingSession>;
+};
+
+class LocalTranscriptionSidecarFacade implements LocalTranscriptionSidecarManager {
+  private readonly cpuSidecar = new LocalTranscriptionSidecar("cpu");
+  private readonly gpuSidecar = new LocalTranscriptionSidecar("gpu");
   private gpuUnavailable = false;
   private gpuDetection: Promise<boolean> | null = null;
-  private downloadOwners = new Map<
+  private readonly downloadOwners = new Map<
     LocalWhisperModel,
     LocalTranscriptionSidecar
   >();
@@ -39,7 +85,7 @@ class LocalTranscriptionSidecarFacade {
    * per model, so a second caller joins the first; cancelling that job stops it
    * for every caller, which is why a caller must ask before it cancels.
    */
-  private downloadConsumers = new Map<LocalWhisperModel, number>();
+  private readonly downloadConsumers = new Map<LocalWhisperModel, number>();
 
   /**
    * Detects whether the machine actually has a GPU the transcription sidecar
@@ -307,10 +353,25 @@ class LocalTranscriptionSidecarFacade {
   }
 }
 
-let localTranscriptionFacade: LocalTranscriptionSidecarFacade | null = null;
+let localTranscriptionFacade: LocalTranscriptionSidecarManager | null = null;
+let localTranscriptionOverride: LocalTranscriptionSidecarManager | null = null;
+
+/**
+ * Replaces the sidecar manager. Only the simulated desktop calls this, because
+ * it has no sidecar process to spawn and its catalogue rows read their state
+ * from `listModelStatuses`. A real build never sets it.
+ */
+export const setLocalTranscriptionSidecarManager = (
+  manager: LocalTranscriptionSidecarManager | null,
+): void => {
+  localTranscriptionOverride = manager;
+};
 
 export const getLocalTranscriptionSidecarManager =
-  (): LocalTranscriptionSidecarFacade => {
+  (): LocalTranscriptionSidecarManager => {
+    if (localTranscriptionOverride) {
+      return localTranscriptionOverride;
+    }
     localTranscriptionFacade ??= new LocalTranscriptionSidecarFacade();
     return localTranscriptionFacade;
   };

@@ -15,6 +15,18 @@ export type LocalWhisperModel =
 
 export type LocalModelCategory = "fast" | "whisper" | "sherpa";
 
+/** The upstream project that publishes a model family. */
+export type LocalModelFamily = "whisper" | "parakeet" | "canary" | "sensevoice";
+
+/** The inference runtime that loads a model family. */
+export type LocalModelRuntime = "whisper.cpp" | "onnx-runtime" | "sherpa-onnx";
+
+/**
+ * A download size as the vendor publishes it, in decimal MB or GB. The unit is
+ * part of the value because 1.53 GB must not be rounded to MB and back.
+ */
+export type LocalModelSize = { value: number; unit: "MB" | "GB" };
+
 export type LocalModelOption = {
   value: LocalWhisperModel;
   label: MessageDescriptor;
@@ -22,7 +34,7 @@ export type LocalModelOption = {
   category: LocalModelCategory;
 };
 
-export const DEFAULT_LOCAL_WHISPER_MODEL: LocalWhisperModel = "tiny";
+const DEFAULT_LOCAL_WHISPER_MODEL: LocalWhisperModel = "tiny";
 
 export const LOCAL_WHISPER_MODELS: LocalWhisperModel[] = [
   "parakeet-ctc-0.6b",
@@ -49,7 +61,7 @@ const MODEL_LOOKUP: Record<LocalWhisperModel, ModelMeta> = {
       defaultMessage: "NVIDIA Parakeet CTC 0.6B (613 MB)",
     }),
     helper: defineMessage({
-      defaultMessage: "Ultra-fast English dictation, zero hallucination loops",
+      defaultMessage: "Ultra-fast English dictation",
     }),
     category: "fast",
   },
@@ -58,22 +70,21 @@ const MODEL_LOOKUP: Record<LocalWhisperModel, ModelMeta> = {
       defaultMessage: "NVIDIA Parakeet TDT 0.6B (670 MB)",
     }),
     helper: defineMessage({
-      defaultMessage: "State-of-the-art English dictation speed & accuracy",
+      defaultMessage: "Best English dictation accuracy",
     }),
     category: "fast",
   },
   "canary-1b": {
     label: defineMessage({ defaultMessage: "NVIDIA Canary 1B (1.03 GB)" }),
     helper: defineMessage({
-      defaultMessage: "Multilingual STT + automatic punctuation & casing",
+      defaultMessage: "Multilingual, with punctuation and casing",
     }),
     category: "fast",
   },
   "sense-voice": {
     label: defineMessage({ defaultMessage: "SenseVoice (226 MB)" }),
     helper: defineMessage({
-      defaultMessage:
-        "Multilingual local ASR with strong silence handling (no punctuation)",
+      defaultMessage: "Multilingual ASR, no punctuation",
     }),
     category: "sherpa",
   },
@@ -123,6 +134,137 @@ export const LOCAL_MODEL_OPTIONS: LocalModelOption[] = LOCAL_WHISPER_MODELS.map(
     ...MODEL_LOOKUP[value],
   }),
 );
+
+/**
+ * What each family runs on, and whether a GPU can accelerate it.
+ *
+ * Whisper is the only family the GPU sidecar accelerates. Parakeet, Canary and
+ * SenseVoice load through ONNX Runtime or sherpa-onnx, which the sidecar runs on
+ * the CPU even when the GPU sidecar is selected, so a detected GPU must never
+ * relax their fit or label them as GPU accelerated.
+ */
+const FAMILY_META: Record<
+  LocalModelFamily,
+  {
+    /** The vendor or project name shown beside a model, never translated. */
+    label: string;
+    /** The runtime shown beside a model, never translated. */
+    runtime: LocalModelRuntime;
+    languages: MessageDescriptor;
+    supportsGpu: boolean;
+  }
+> = {
+  whisper: {
+    label: "Whisper",
+    runtime: "whisper.cpp",
+    languages: defineMessage({ defaultMessage: "Multilingual" }),
+    supportsGpu: true,
+  },
+  parakeet: {
+    label: "NVIDIA Parakeet",
+    runtime: "onnx-runtime",
+    languages: defineMessage({ defaultMessage: "English" }),
+    supportsGpu: false,
+  },
+  canary: {
+    label: "NVIDIA Canary",
+    runtime: "onnx-runtime",
+    languages: defineMessage({
+      defaultMessage: "Multilingual, with punctuation and casing",
+    }),
+    supportsGpu: false,
+  },
+  sensevoice: {
+    label: "SenseVoice",
+    runtime: "sherpa-onnx",
+    languages: defineMessage({
+      defaultMessage: "Chinese, English, Japanese, Korean, Cantonese",
+    }),
+    supportsGpu: false,
+  },
+};
+
+const MODEL_FAMILY: Record<LocalWhisperModel, LocalModelFamily> = {
+  "parakeet-ctc-0.6b": "parakeet",
+  "parakeet-tdt-0.6b": "parakeet",
+  "canary-1b": "canary",
+  "sense-voice": "sensevoice",
+  tiny: "whisper",
+  base: "whisper",
+  small: "whisper",
+  medium: "whisper",
+  turbo: "whisper",
+  large: "whisper",
+};
+
+/**
+ * The published download size for each model. These are the same numbers the
+ * picker labels and `apps/docs/reference/local-models.md` carry, kept here so a
+ * row can show the size on its own line instead of inside the model name.
+ */
+const MODEL_SIZE: Record<LocalWhisperModel, LocalModelSize> = {
+  "parakeet-ctc-0.6b": { value: 613, unit: "MB" },
+  "parakeet-tdt-0.6b": { value: 670, unit: "MB" },
+  "canary-1b": { value: 1.03, unit: "GB" },
+  "sense-voice": { value: 226, unit: "MB" },
+  tiny: { value: 77, unit: "MB" },
+  base: { value: 148, unit: "MB" },
+  small: { value: 488, unit: "MB" },
+  medium: { value: 1.53, unit: "GB" },
+  turbo: { value: 1.6, unit: "GB" },
+  large: { value: 3.1, unit: "GB" },
+};
+
+/**
+ * The published download size in bytes, so a surface that shows a byte count
+ * and the size line cannot disagree about how big a model is.
+ */
+export const localModelFileBytes = (model: LocalWhisperModel): number => {
+  const { value, unit } = MODEL_SIZE[model];
+  return Math.round(value * (unit === "GB" ? 1_000_000_000 : 1_000_000));
+};
+
+export type LocalModelMeta = ModelMeta & {
+  family: LocalModelFamily;
+  /** Vendor or project name for the family, as published. */
+  familyLabel: string;
+  runtime: LocalModelRuntime;
+  languages: MessageDescriptor;
+  size: LocalModelSize;
+  supportsGpu: boolean;
+};
+
+/** Everything a surface needs to describe one local model. */
+const modelMeta = (model: LocalWhisperModel): LocalModelMeta => {
+  const family = MODEL_FAMILY[model];
+  const familyMeta = FAMILY_META[family];
+  return {
+    ...MODEL_LOOKUP[model],
+    family,
+    familyLabel: familyMeta.label,
+    runtime: familyMeta.runtime,
+    languages: familyMeta.languages,
+    size: MODEL_SIZE[model],
+    supportsGpu: familyMeta.supportsGpu,
+  };
+};
+
+export const LOCAL_MODEL_META = {
+  "parakeet-ctc-0.6b": modelMeta("parakeet-ctc-0.6b"),
+  "parakeet-tdt-0.6b": modelMeta("parakeet-tdt-0.6b"),
+  "canary-1b": modelMeta("canary-1b"),
+  "sense-voice": modelMeta("sense-voice"),
+  tiny: modelMeta("tiny"),
+  base: modelMeta("base"),
+  small: modelMeta("small"),
+  medium: modelMeta("medium"),
+  turbo: modelMeta("turbo"),
+  large: modelMeta("large"),
+} satisfies Record<LocalWhisperModel, LocalModelMeta>;
+
+/** Whether a GPU can accelerate this model at all. */
+export const localModelSupportsGpu = (model: LocalWhisperModel): boolean =>
+  LOCAL_MODEL_META[model].supportsGpu;
 
 /**
  * The same models named without their download size.

@@ -24,8 +24,14 @@ export const AITranscriptionDialog = () => {
   };
 
   return (
-    <Dialog open={open} onClose={closeDialog} maxWidth="sm" fullWidth>
-      <DialogTitle sx={{ display: "flex", alignItems: "center" }}>
+    <Dialog
+      open={open}
+      onClose={closeDialog}
+      maxWidth="md"
+      fullWidth
+      slotProps={{ paper: { sx: { maxWidth: 795 } } }}
+    >
+      <DialogTitle sx={{ display: "flex", alignItems: "center", px: 5 }}>
         <FormattedMessage defaultMessage="AI transcription" />
         <IconButton
           aria-label="Close"
@@ -36,7 +42,8 @@ export const AITranscriptionDialog = () => {
           <X size={20} strokeWidth={1.9} />
         </IconButton>
       </DialogTitle>
-      <DialogContent dividers>
+      {/* The board draws its 713 px row inside a 795 px paper, and the paper border takes the other 2 px. */}
+      <DialogContent dividers sx={{ px: 5 }}>
         <Stack
           spacing={3}
           sx={{
@@ -55,7 +62,7 @@ export const AITranscriptionDialog = () => {
           <AudioTransmissionDisclosure />
         </Stack>
       </DialogContent>
-      <DialogActions>
+      <DialogActions sx={{ px: 5 }}>
         <Button onClick={closeDialog}>
           <FormattedMessage defaultMessage="Done" />
         </Button>
