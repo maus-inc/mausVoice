@@ -13,10 +13,12 @@ import {
   beginLocalDataRestore,
   beginLocalDataWrite,
   getLocalDataClearGeneration,
+  hasActiveLocalDataWrites,
   hasPendingLocalDataClear,
   isLocalDataClearRequested,
   LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY,
   subscribeToLocalDataClearRequested,
+  waitForLocalDataWrites,
   withLocalDataWrite,
 } from "./local-data-write-gate";
 
@@ -48,6 +50,26 @@ describe("local data write gate", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
+  });
+
+  it("resolves a write wait only once the last lease is released", async () => {
+    const releaseFirstWrite = beginLocalDataWrite();
+    const releaseSecondWrite = beginLocalDataWrite();
+    expect(hasActiveLocalDataWrites()).toBe(true);
+
+    let settled = false;
+    const waiting = waitForLocalDataWrites().then(() => {
+      settled = true;
+    });
+
+    releaseFirstWrite?.();
+    await Promise.resolve();
+    expect(settled).toBe(false);
+
+    releaseSecondWrite?.();
+    await waiting;
+    expect(hasActiveLocalDataWrites()).toBe(false);
+    await expect(waitForLocalDataWrites()).resolves.toBeUndefined();
   });
 
   it("drains active writes and blocks new writes until every clear finishes", async () => {

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { INITIAL_APP_STATE } from "../state/app.state";
 import { getAppState, setAppState } from "../store";
 import type { UserPreferences } from "@maus-inc/types";
+import { beginLocalDataWrite } from "../utils/local-data-write-gate";
 import { createDefaultPreferences, setUpdateChannel } from "./user.actions";
 
 const { updaterMock, toastMock, invokeMock, savePreferences } = vi.hoisted(
@@ -558,6 +559,48 @@ describe("persistent update lifecycle", () => {
     expect(dialogOpen).toBe(true);
     expect(errorMessage).toBe("Restart mausVoice to finish the update.");
     expect(updaterMock.checkForUpdate).not.toHaveBeenCalled();
+  });
+
+  it("holds the relaunch while a local-data write lease is open", async () => {
+    await seedOffer();
+    setAppState((state) => ({
+      ...state,
+      updater: {
+        ...state.updater,
+        status: "installing",
+        relaunchPending: true,
+      },
+    }));
+    const lease = beginLocalDataWrite();
+    expect(lease).not.toBeNull();
+
+    const installing = installUpdateWhenSafe();
+    await Promise.resolve();
+    expect(updaterMock.relaunchApp).not.toHaveBeenCalled();
+
+    lease?.();
+    await installing;
+    expect(updaterMock.relaunchApp).toHaveBeenCalledOnce();
+  });
+
+  it("relaunches once when several safe checks queue behind the same lease", async () => {
+    await seedOffer();
+    setAppState((state) => ({
+      ...state,
+      updater: {
+        ...state.updater,
+        status: "installing",
+        relaunchPending: true,
+      },
+    }));
+    const lease = beginLocalDataWrite();
+
+    const first = installUpdateWhenSafe();
+    const second = installUpdateWhenSafe();
+    lease?.();
+    await Promise.all([first, second]);
+
+    expect(updaterMock.relaunchApp).toHaveBeenCalledOnce();
   });
 
   it("hides the dialog without snoozing once a download has started", async () => {

@@ -60,10 +60,24 @@ let clearRequestGeneration = 0;
 let clearRequested = readPendingLocalDataClearMarker() !== false;
 let writesDrained: Promise<void> | null = null;
 let resolveWritesDrained: (() => void) | null = null;
+const writeIdleListeners = new Set<() => void>();
 let synchronousLease: LocalDataWriteLease | null = null;
 
 /** True from the start of a clear request until every clear owner releases it. */
 export const isLocalDataClearRequested = (): boolean => clearRequested;
+
+/** True while any local-data write lease is held. */
+export const hasActiveLocalDataWrites = (): boolean => activeWrites > 0;
+
+/**
+ * Resolves once every held write lease is released. A restart reads the store
+ * for the work it must not cut short, and a lease is not part of that state, so
+ * the caller that is about to quit waits here instead.
+ */
+export const waitForLocalDataWrites = (): Promise<void> => {
+  if (activeWrites === 0) return Promise.resolve();
+  return new Promise<void>((resolve) => writeIdleListeners.add(resolve));
+};
 
 /** A monotonic token that invalidates remote work started before any clear. */
 export const getLocalDataClearGeneration = (): number => clearRequestGeneration;
@@ -139,7 +153,11 @@ const releaseReference = (lease: LocalDataWriteLease): void => {
   state.active = false;
   leaseStates.delete(lease);
   activeWrites -= 1;
-  if (activeWrites === 0) resolveWritesDrained?.();
+  if (activeWrites === 0) {
+    resolveWritesDrained?.();
+    for (const listener of writeIdleListeners) listener();
+    writeIdleListeners.clear();
+  }
 };
 
 const retainLease = (lease: LocalDataWriteLease): Release => {
