@@ -140,7 +140,9 @@ runtime evidence; the remaining candidates in the table above are still syntacti
 | new style wizard | `/dashboard/styling` | Escape after typing a name opens the discard confirm instead of dropping the input |
 | discard confirm | `/dashboard/styling` | stacks over the wizard at both widths, ten Tab presses stay inside it, Escape closes only the confirm, the wizard keeps the typed name, focus returns to the input |
 
-Two negative results matter as much as the passes. ArrowDown in the history context menu keeps DOM
+Three negative results matter as much as the passes. With two dialogs stacked, MUI already marks the
+one behind and the page behind it with `aria-hidden="true"` on their portal nodes, leaving only the
+topmost dialog exposed, so a later pass should not add its own hiding. Two more follow. ArrowDown in the history context menu keeps DOM
 focus on the `role="menu"` element and moves `aria-activedescendant` instead, which is a correct
 menu pattern and not a missing focus call. Escape after a mouse right-click on a row with nothing
 focused beforehand lands on `body`, which is what the restore contract specifies, so a later pass
