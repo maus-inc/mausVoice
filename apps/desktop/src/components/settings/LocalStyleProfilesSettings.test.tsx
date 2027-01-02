@@ -211,6 +211,17 @@ afterEach(() => {
   container.remove();
 });
 
+/** Wait for a menu to open or close by observing it, not by guessing a duration. */
+const waitForMenuState = async (open: boolean): Promise<void> => {
+  const deadline = Date.now() + 3000;
+  while (Boolean(document.querySelector('[role="listbox"]')) !== open) {
+    if (Date.now() > deadline) return;
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+  }
+};
+
 describe("profileOptionLabel", () => {
   it("names the style the way the select does, and falls back to its id", () => {
     const options = [
@@ -1173,10 +1184,6 @@ describe("LocalStyleProfilesSettings", () => {
     });
     render();
 
-    const waitForMenuTransition = () =>
-      act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 250));
-      });
     const openNamedListbox = async (
       settingKey: string,
       expectedName: string,
@@ -1197,7 +1204,7 @@ describe("LocalStyleProfilesSettings", () => {
           new MouseEvent("mousedown", { bubbles: true, button: 0 }),
         );
       });
-      await waitForMenuTransition();
+      await waitForMenuState(true);
       const listbox = must(
         document.querySelector<HTMLElement>('[role="listbox"]'),
         `${settingKey} listbox`,
@@ -1229,7 +1236,7 @@ describe("LocalStyleProfilesSettings", () => {
         text ? `${text} option` : "selected option",
       );
       act(() => option.click());
-      await waitForMenuTransition();
+      await waitForMenuState(false);
     };
 
     await selectAndClose(
@@ -1266,7 +1273,7 @@ describe("LocalStyleProfilesSettings", () => {
         `${settingKey} selected option`,
       );
       act(() => selected.click());
-      await waitForMenuTransition();
+      await waitForMenuState(false);
     }
   });
 
@@ -1310,9 +1317,7 @@ describe("LocalStyleProfilesSettings", () => {
         new MouseEvent("mousedown", { bubbles: true, button: 0 }),
       );
     });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 250));
-    });
+    await waitForMenuState(true);
     const profileListbox = must(
       document.querySelector<HTMLElement>('[role="listbox"]'),
       "profile listbox",
@@ -1324,9 +1329,7 @@ describe("LocalStyleProfilesSettings", () => {
       "custom profile option",
     );
     act(() => customProfile.click());
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 250));
-    });
+    await waitForMenuState(false);
 
     const writing = must(
       Array.from(container.querySelectorAll<HTMLElement>('[role="tab"]')).find(
@@ -1351,9 +1354,7 @@ describe("LocalStyleProfilesSettings", () => {
         new MouseEvent("mousedown", { bubbles: true, button: 0 }),
       );
     });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 250));
-    });
+    await waitForMenuState(true);
     const paragraphListbox = must(
       document.querySelector<HTMLElement>('[role="listbox"]'),
       "paragraph listbox",
