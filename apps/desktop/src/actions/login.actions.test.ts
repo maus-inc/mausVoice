@@ -4,10 +4,10 @@ import { getAppState, produceAppState, setAppState } from "../store";
 import { submitSignUp } from "./login.actions";
 
 const { signUp, verifyEmail, init, member } = vi.hoisted(() => ({
-  signUp: vi.fn(async () => {}),
-  verifyEmail: vi.fn(async () => {}),
-  init: vi.fn(async () => {}),
-  member: vi.fn(async () => null),
+  signUp: vi.fn(() => Promise.resolve()),
+  verifyEmail: vi.fn(() => Promise.resolve()),
+  init: vi.fn(() => Promise.resolve()),
+  member: vi.fn(() => Promise.resolve(null)),
 }));
 vi.mock("../repos", () => ({
   getAuthRepo: () => ({

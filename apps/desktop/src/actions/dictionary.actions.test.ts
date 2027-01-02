@@ -252,8 +252,8 @@ describe("dictionary list reads during writes", () => {
         release = resolve;
       });
     });
-    termMocks.listTerms.mockImplementation(async () =>
-      persisted ? [persisted] : [],
+    termMocks.listTerms.mockImplementation(() =>
+      Promise.resolve(persisted ? [persisted] : []),
     );
     const creation = createGlossaryTerms(["new word"]);
     await vi.waitFor(() => expect(termMocks.createTerm).toHaveBeenCalled());
@@ -299,7 +299,7 @@ describe("dictionary list reads during writes", () => {
             resolveOld = resolve;
           }),
       )
-      .mockImplementation(async () => [saved]);
+      .mockImplementation(() => Promise.resolve([saved]));
     termMocks.createTerm.mockImplementation((term: Term) => {
       saved = term;
       return Promise.resolve(term);
