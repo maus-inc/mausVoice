@@ -47,9 +47,7 @@ exclusion and override edits, which the fifth experiment rules out.
 
 `DeepSource: JavaScript` stays red on a pull request that touches a `.mjs` file
 until somebody changes the dashboard. The failure is five parse errors and no
-code findings, so no finding is hidden behind it. It is still a red required
-check, and a red required check can block a merge, so treat it as a gate that
-needs the dashboard change rather than as a check to dismiss.
+code findings, so no finding is hidden behind it.
 
 Nothing else is switched off. The other DeepSource analyzers, Secrets among
 them, keep running, and `.deepsource.toml` only disables the JavaScript analyzer
@@ -58,6 +56,30 @@ cover part of the same surface and not all of it: `pnpm run lint` and
 `format:check` read the `.mjs` files, `node --test scripts/ci/*.test.mjs` runs the
 CI guard tests, and `test:unit` covers the webdriver scripts. No local gate
 reports JS-0833 itself.
+
+## Correction, 2027-01-02
+
+The paragraph above originally called this a red required check. It is not one,
+and that changes what the red result costs.
+
+The `Protect integration branches` ruleset (29369366) lists five required status
+contexts, which reading its `required_status_checks` rule returns as `Gitleaks
+updater-key scan`, `Changed-code audit`, `Review dependency changes`, `Full-diff
+coding standards review` and `Body and visual evidence`. No DeepSource run is
+among them. The red JavaScript result does not block a merge, so the dashboard
+change is hygiene rather than a gate, and nobody should treat the pull request as
+waiting on it.
+
+Two measurements taken the same day on head `5f75c1c5` explain the count of five
+when the repository holds 158 first-party `.mjs` files that use `import` or
+`export`. DeepSource reads the commits in the push, and the range
+`492a0398..5f75c1c5` touches exactly five `.mjs` files:
+`apps/desktop/scripts/overlay-discovery.mjs`,
+`apps/desktop/scripts/overlay-discovery.test.mjs`,
+`apps/preview/scripts/write-specs.mjs`, `scripts/ci/fallow.test.mjs` and
+`scripts/ci/lefthook.test.mjs`. The five errors match the five changed files one
+for one, which is the strongest support yet for the conclusion that the extension
+decides the parse mode and the analyzer's own module setting is the only lever.
 
 Do not spend a push on `.deepsource.toml` again: measure the run configuration
 first and check whether the values in it come from this repository.
