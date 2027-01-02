@@ -495,6 +495,30 @@ const downloadViaBuiltInUpdater = async (): Promise<boolean> => {
 
 let relaunchInFlight = false;
 
+/** True when the install is done and nothing the app is doing would be lost. */
+const canRelaunchNow = (): boolean =>
+  getAppState().updater.relaunchPending && isSafeToRestartApp(getAppState());
+
+const relaunchAfterInstall = async (): Promise<void> => {
+  try {
+    await getUpdaterRepo().relaunchApp();
+  } catch (error) {
+    console.error("Failed to relaunch after update", error);
+    // The new bundle is already in place, so the app is no longer busy with an
+    // update; leaving `installing` would block every later check and every retry
+    // of the install path.
+    produceAppState((draft) => {
+      draft.updater.status = "error";
+      draft.updater.relaunchPending = false;
+      draft.updater.dialogOpen = true;
+      draft.updater.errorMessage = getIntl().formatMessage({
+        defaultMessage:
+          "The update is installed. Restart mausVoice to finish installing it.",
+      });
+    });
+  }
+};
+
 /**
  * Restarts into the installed bundle once nothing is mid-flight.
  *
@@ -503,9 +527,7 @@ let relaunchInFlight = false;
  * to finish instead of ending it.
  */
 const relaunchWhenSafe = async (): Promise<void> => {
-  if (relaunchInFlight) return;
-  if (!getAppState().updater.relaunchPending) return;
-  if (!isSafeToRestartApp(getAppState())) return;
+  if (relaunchInFlight || !canRelaunchNow()) return;
 
   relaunchInFlight = true;
   try {
@@ -513,26 +535,8 @@ const relaunchWhenSafe = async (): Promise<void> => {
     // lease is not part of the state the predicate reads. The restart waits for
     // it so the sender keeps its confirmation and History keeps the transcript.
     await waitForLocalDataWrites();
-    if (!getAppState().updater.relaunchPending) return;
-    if (!isSafeToRestartApp(getAppState())) return;
-
-    try {
-      await getUpdaterRepo().relaunchApp();
-    } catch (error) {
-      console.error("Failed to relaunch after update", error);
-      // The new bundle is already in place, so the app is no longer busy with an
-      // update; leaving `installing` would block every later check and every
-      // retry of the install path.
-      produceAppState((draft) => {
-        draft.updater.status = "error";
-        draft.updater.relaunchPending = false;
-        draft.updater.dialogOpen = true;
-        draft.updater.errorMessage = getIntl().formatMessage({
-          defaultMessage:
-            "The update is installed. Restart mausVoice to finish installing it.",
-        });
-      });
-    }
+    if (!canRelaunchNow()) return;
+    await relaunchAfterInstall();
   } finally {
     relaunchInFlight = false;
   }
