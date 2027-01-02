@@ -4,6 +4,7 @@ import {
   scenarioForPath,
   type PreviewScenarioId,
 } from "./scenarios";
+import { hasPendingUpdate } from "../state/updater.state";
 import { toLocalDateKey } from "../utils/date.utils";
 import { CURRENT_FEATURE_DATE } from "../utils/feature.utils";
 import { LOCAL_USER_ID } from "../utils/user.utils";
@@ -96,6 +97,40 @@ describe("browser preview scenarios", () => {
     expect(permissionDenied.data.dailyActivity).not.toBe(
       populated.data.dailyActivity,
     );
+  });
+
+  it("seeds every update state the sidebar footer draws", () => {
+    const states = {
+      "update-available": { status: "available", progress: null },
+      "update-downloading": { status: "downloading", progress: 0.42 },
+      "update-awaiting-install": { status: "awaitingInstall", progress: 1 },
+      "update-failed": { status: "error", progress: null },
+    } as const;
+
+    for (const [scenario, expected] of Object.entries(states)) {
+      const { updater } = createPreviewScenario(
+        scenario as PreviewScenarioId,
+      ).state;
+
+      expect(updater.status).toBe(expected.status);
+      expect(updater.downloadProgress).toBe(expected.progress);
+      // The footer only renders while the production predicate agrees, so a
+      // fixture that drifts from it would capture an empty corner and prove
+      // nothing.
+      expect(hasPendingUpdate(updater)).toBe(true);
+      expect(updater.availableVersion).not.toBeNull();
+    }
+
+    expect(
+      createPreviewScenario("update-awaiting-install").state.updater.bytesRid,
+    ).not.toBeNull();
+    expect(
+      createPreviewScenario("update-failed").state.updater.errorMessage,
+    ).toMatch(/signature/);
+    // A scenario that models no update must not leave the footer behind.
+    expect(
+      hasPendingUpdate(createPreviewScenario("populated").state.updater),
+    ).toBe(false);
   });
 
   it("exposes an explicit denied-permission workspace", () => {

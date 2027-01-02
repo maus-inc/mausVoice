@@ -16,6 +16,10 @@ import type { DailyWordActivity } from "../types/home.types";
 import { toLocalDateKey, toLocalMonthKey } from "../utils/date.utils";
 import { CURRENT_FEATURE_DATE } from "../utils/feature.utils";
 import { INITIAL_APP_STATE, type AppState } from "../state/app.state";
+import {
+  INITIAL_UPDATER_STATE,
+  type UpdaterState,
+} from "../state/updater.state";
 import { createDefaultPreferences } from "../actions/user.actions";
 import { getDefaultSystemTones } from "../utils/tone.utils";
 import {
@@ -31,6 +35,12 @@ const PREVIEW_SCENARIOS = [
   "onboarding",
   "permission-denied",
   "voquill-migration",
+  "update-available",
+  "update-downloading",
+  "update-awaiting-install",
+  "update-failed",
+  "update-dialog-offer",
+  "update-dialog-failed",
 ] as const;
 
 export type PreviewScenarioId = (typeof PREVIEW_SCENARIOS)[number];
@@ -73,6 +83,37 @@ export const PREVIEW_SCENARIO_DEFINITIONS: PreviewScenarioDefinition[] = [
     label: "Voquill migration",
     description:
       "A migrated Voquill workspace with API keys waiting to be re-entered.",
+  },
+  {
+    id: "update-available",
+    label: "Update available",
+    description: "A newer release is offered and nothing has been downloaded.",
+  },
+  {
+    id: "update-downloading",
+    label: "Update downloading",
+    description:
+      "A transfer is 42 percent through a package with a reported length.",
+  },
+  {
+    id: "update-awaiting-install",
+    label: "Update ready to install",
+    description: "The package is downloaded and waiting for an idle app.",
+  },
+  {
+    id: "update-failed",
+    label: "Update failed",
+    description: "A finished transfer failed and kept its reason.",
+  },
+  {
+    id: "update-dialog-offer",
+    label: "Update dialog",
+    description: "The release dialog for an offered update.",
+  },
+  {
+    id: "update-dialog-failed",
+    label: "Update dialog, failed",
+    description: "The release dialog after the transfer failed.",
   },
 ];
 
@@ -507,9 +548,52 @@ const setCollectionsOnState = (state: AppState, data: PreviewData): void => {
   );
 };
 
+/**
+ * One state of the update lifecycle, so every screen it reaches can be reviewed
+ * without a release to download. The values match what the Rust side reports:
+ * `bytesRid` only exists once a verified package is held, and a failure keeps
+ * the version it concerns.
+ */
+const createPreviewUpdaterSeed = (
+  status: UpdaterState["status"],
+  overrides: Partial<UpdaterState> = {},
+): UpdaterState => ({
+  ...INITIAL_UPDATER_STATE,
+  status,
+  currentVersion: "0.1.6",
+  availableVersion: "0.1.7",
+  releaseDate: "2027-01-01T00:00:00.000Z",
+  releaseNotes:
+    "## What changed\n\n- The updater keeps running when the window closes.\n- Progress is reported in the sidebar.\n- A failed download keeps its reason.",
+  downloadedBytes: null,
+  totalBytes: null,
+  downloadProgress: null,
+  bytesRid: null,
+  errorMessage: null,
+  dialogOpen: false,
+  ...overrides,
+});
+
+const downloadingUpdateSeed = createPreviewUpdaterSeed("downloading", {
+  downloadedBytes: 880803,
+  totalBytes: 2097152,
+  downloadProgress: 0.42,
+});
+
+const awaitingInstallUpdateSeed = createPreviewUpdaterSeed("awaitingInstall", {
+  downloadedBytes: 2097152,
+  totalBytes: 2097152,
+  downloadProgress: 1,
+  bytesRid: 7,
+});
+
+const failedUpdateSeed = createPreviewUpdaterSeed("error", {
+  errorMessage: "The downloaded package failed signature verification.",
+});
+
 const workspaceSnapshot = (
   data: Omit<PreviewData, "user" | "preferences">,
-  options: { permissionsDenied?: boolean } = {},
+  options: { permissionsDenied?: boolean; updater?: UpdaterState } = {},
 ): PreviewScenarioSnapshot => {
   const user = createPreviewUser(true);
   const preferences = createPreviewPreferences();
@@ -544,6 +628,9 @@ const workspaceSnapshot = (
   // AppSideEffects normally loads these desktop-wide collections. The preview
   // intentionally omits that native startup tree, so seed the settings slices
   // directly for routes that consume them before opening a dialog.
+  if (options.updater) {
+    state.updater = clone(options.updater);
+  }
   state.settings.apiKeys = clone(data.apiKeys);
   state.settings.apiKeysStatus = "success";
   state.settings.hotkeyIds = data.hotkeys.map((hotkey) => hotkey.id);
@@ -780,6 +867,30 @@ export const createPreviewScenario = (
       });
     case "voquill-migration":
       return voquillMigrationSnapshot();
+    case "update-available":
+      return workspaceSnapshot(populatedWorkspaceData(), {
+        updater: createPreviewUpdaterSeed("available"),
+      });
+    case "update-downloading":
+      return workspaceSnapshot(populatedWorkspaceData(), {
+        updater: downloadingUpdateSeed,
+      });
+    case "update-awaiting-install":
+      return workspaceSnapshot(populatedWorkspaceData(), {
+        updater: awaitingInstallUpdateSeed,
+      });
+    case "update-failed":
+      return workspaceSnapshot(populatedWorkspaceData(), {
+        updater: failedUpdateSeed,
+      });
+    case "update-dialog-offer":
+      return workspaceSnapshot(populatedWorkspaceData(), {
+        updater: { ...createPreviewUpdaterSeed("available"), dialogOpen: true },
+      });
+    case "update-dialog-failed":
+      return workspaceSnapshot(populatedWorkspaceData(), {
+        updater: { ...failedUpdateSeed, dialogOpen: true },
+      });
     case "populated":
     default:
       return populatedSnapshot();

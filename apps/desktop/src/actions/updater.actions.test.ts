@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { INITIAL_APP_STATE } from "../state/app.state";
 import { getAppState, setAppState } from "../store";
 import type { UserPreferences } from "@maus-inc/types";
+import { beginLocalDataWrite } from "../utils/local-data-write-gate";
 import { createDefaultPreferences, setUpdateChannel } from "./user.actions";
 
 const { updaterMock, toastMock, invokeMock, savePreferences } = vi.hoisted(
@@ -21,7 +22,14 @@ const { updaterMock, toastMock, invokeMock, savePreferences } = vi.hoisted(
       ),
       hasAvailableUpdate: vi.fn(() => false),
       closeAvailableUpdate: vi.fn(() => Promise.resolve()),
-      installAvailableUpdate: vi.fn(() => Promise.resolve()),
+      downloadAvailableUpdate: vi.fn(
+        (): Promise<
+          { status: "completed"; bytesRid: number } | { status: "cancelled" }
+        > => Promise.resolve({ status: "cancelled" }),
+      ),
+      cancelUpdateDownload: vi.fn(() => Promise.resolve(false)),
+      installDownloadedUpdate: vi.fn(() => Promise.resolve()),
+      closeDownloadedUpdate: vi.fn(() => Promise.resolve()),
       downloadAndOpenMacInstaller: vi.fn(() => Promise.resolve()),
       relaunchApp: vi.fn(() => Promise.resolve()),
       isReadOnlyFilesystemInstallError: vi.fn(() => false),
@@ -65,7 +73,14 @@ vi.mock("../i18n/intl", () => ({
   }),
 }));
 
-const { checkForAppUpdates } = await import("./updater.actions");
+const {
+  cancelUpdateDownload,
+  checkForAppUpdates,
+  closeUpdateDialog,
+  installAvailableUpdate,
+  installUpdateWhenSafe,
+  openUpdateDialog,
+} = await import("./updater.actions");
 
 const resetState = () => setAppState(structuredClone(INITIAL_APP_STATE), true);
 
@@ -160,8 +175,7 @@ describe("checkForAppUpdates", () => {
   });
 
   it("does not reopen or install a cached offer while a new check owns the handle", async () => {
-    const { openUpdateDialog, installAvailableUpdate } =
-      await import("./updater.actions");
+    const { openUpdateDialog } = await import("./updater.actions");
     updaterMock.hasAvailableUpdate.mockReturnValue(true);
     let rejectCheck!: (error: Error) => void;
     updaterMock.checkForUpdate.mockReturnValueOnce(
@@ -173,7 +187,7 @@ describe("checkForAppUpdates", () => {
     const opening = openUpdateDialog();
     await installAvailableUpdate();
     expect(getAppState().updater.dialogOpen).toBe(false);
-    expect(updaterMock.installAvailableUpdate).not.toHaveBeenCalled();
+    expect(updaterMock.downloadAvailableUpdate).not.toHaveBeenCalled();
     rejectCheck(new Error("offline"));
     await Promise.all([checking, opening]);
     expect(getAppState().updater.dialogOpen).toBe(false);
@@ -203,7 +217,7 @@ describe("checkForAppUpdates", () => {
       getAppState().updater;
     expect(upToDateConfirmed).toBe(false);
     expect(availableVersion).toBe("0.1.7");
-    expect(status).toBe("ready");
+    expect(status).toBe("available");
   });
 
   it("respects an active snooze for a background check", async () => {
@@ -408,7 +422,7 @@ describe("channel changes invalidate updater ownership", () => {
         "stable",
       );
       expect(getAppState().updater).toMatchObject({
-        status: "ready",
+        status: "available",
         availableVersion: "0.1.8",
         offeredChannel: "stable",
         errorMessage: null,
@@ -436,9 +450,8 @@ describe("channel changes invalidate updater ownership", () => {
     }));
     updaterMock.hasAvailableUpdate.mockReturnValue(true);
     updaterMock.checkForUpdate.mockResolvedValueOnce(null);
-    const { installAvailableUpdate } = await import("./updater.actions");
     await installAvailableUpdate();
-    expect(updaterMock.installAvailableUpdate).not.toHaveBeenCalled();
+    expect(updaterMock.downloadAvailableUpdate).not.toHaveBeenCalled();
     expect(updaterMock.checkForChannelUpdate).toHaveBeenLastCalledWith(
       "darwin",
       "stable",
@@ -459,5 +472,374 @@ describe("channel changes invalidate updater ownership", () => {
     expect(updaterMock.closeAvailableUpdate).not.toHaveBeenCalled();
     expect(updaterMock.checkForChannelUpdate).not.toHaveBeenCalled();
     expect(getAppState().updater.status).toBe("downloading");
+  });
+});
+
+describe("persistent update lifecycle", () => {
+  const seedOffer = async () => {
+    updaterMock.checkForUpdate.mockResolvedValueOnce(availableUpdate);
+    await checkForAppUpdates();
+    updaterMock.hasAvailableUpdate.mockReturnValue(true);
+    expect(getAppState().updater.status).toBe("available");
+  };
+
+  it("snoozes an unanswered offer when the dialog closes", async () => {
+    await seedOffer();
+    setAppState((state) => ({
+      ...state,
+      updater: { ...state.updater, dialogOpen: true },
+    }));
+
+    closeUpdateDialog();
+
+    const { dialogOpen, dismissedUntil, status } = getAppState().updater;
+    expect(dialogOpen).toBe(false);
+    expect(dismissedUntil).not.toBeNull();
+    expect(status).toBe("available");
+  });
+
+  it("reopens a failure with its detail intact", async () => {
+    await seedOffer();
+    setAppState((state) => ({
+      ...state,
+      updater: {
+        ...state.updater,
+        dialogOpen: false,
+        status: "error",
+        errorMessage: "signature verification failed",
+      },
+    }));
+
+    await openUpdateDialog();
+
+    const { dialogOpen, status, errorMessage } = getAppState().updater;
+    expect(dialogOpen).toBe(true);
+    expect(status).toBe("error");
+    // The control is the only way back to the explanation; clearing it here
+    // left the dialog saying that something had failed and nothing more.
+    expect(errorMessage).toBe("signature verification failed");
+  });
+
+  it("reopens the restart status once an install has released the offer", async () => {
+    await seedOffer();
+    updaterMock.hasAvailableUpdate.mockReturnValue(false);
+    setAppState((state) => ({
+      ...state,
+      updater: {
+        ...state.updater,
+        dialogOpen: false,
+        status: "installing",
+        relaunchPending: true,
+      },
+    }));
+    updaterMock.checkForUpdate.mockClear();
+
+    await openUpdateDialog();
+
+    expect(getAppState().updater.dialogOpen).toBe(true);
+    expect(updaterMock.checkForUpdate).not.toHaveBeenCalled();
+  });
+
+  it("keeps the restart explanation when the control reopens after a failed relaunch", async () => {
+    updaterMock.hasAvailableUpdate.mockReturnValue(false);
+    setAppState((state) => ({
+      ...state,
+      updater: {
+        ...state.updater,
+        dialogOpen: false,
+        status: "error",
+        errorMessage: "Restart mausVoice to finish the update.",
+      },
+    }));
+    updaterMock.checkForUpdate.mockClear();
+
+    await openUpdateDialog();
+
+    const { dialogOpen, errorMessage } = getAppState().updater;
+    expect(dialogOpen).toBe(true);
+    expect(errorMessage).toBe("Restart mausVoice to finish the update.");
+    expect(updaterMock.checkForUpdate).not.toHaveBeenCalled();
+  });
+
+  it("holds the relaunch while a local-data write lease is open", async () => {
+    await seedOffer();
+    setAppState((state) => ({
+      ...state,
+      updater: {
+        ...state.updater,
+        status: "installing",
+        relaunchPending: true,
+      },
+    }));
+    const lease = beginLocalDataWrite();
+    expect(lease).not.toBeNull();
+
+    const installing = installUpdateWhenSafe();
+    await Promise.resolve();
+    expect(updaterMock.relaunchApp).not.toHaveBeenCalled();
+
+    lease?.();
+    await installing;
+    expect(updaterMock.relaunchApp).toHaveBeenCalledOnce();
+  });
+
+  it("relaunches once when several safe checks queue behind the same lease", async () => {
+    await seedOffer();
+    setAppState((state) => ({
+      ...state,
+      updater: {
+        ...state.updater,
+        status: "installing",
+        relaunchPending: true,
+      },
+    }));
+    const lease = beginLocalDataWrite();
+
+    const first = installUpdateWhenSafe();
+    const second = installUpdateWhenSafe();
+    lease?.();
+    await Promise.all([first, second]);
+
+    expect(updaterMock.relaunchApp).toHaveBeenCalledOnce();
+  });
+
+  it("hides the dialog without snoozing once a download has started", async () => {
+    await seedOffer();
+    setAppState((state) => ({
+      ...state,
+      updater: { ...state.updater, dialogOpen: true },
+    }));
+    let finish!: (value: { status: "completed"; bytesRid: number }) => void;
+    updaterMock.downloadAvailableUpdate.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+
+    const download = installAvailableUpdate();
+    await vi.waitFor(() =>
+      expect(getAppState().updater.status).toBe("downloading"),
+    );
+
+    closeUpdateDialog();
+
+    const { dialogOpen, dismissedUntil } = getAppState().updater;
+    expect(dialogOpen).toBe(false);
+    // Snoozing here would silence the only surface advertising a transfer
+    // that is still running.
+    expect(dismissedUntil).toBeNull();
+
+    finish({ status: "completed", bytesRid: 4 });
+    await download;
+  });
+
+  it("downloads first and installs once the app is idle", async () => {
+    await seedOffer();
+    updaterMock.downloadAvailableUpdate.mockResolvedValueOnce({
+      status: "completed",
+      bytesRid: 5,
+    });
+
+    await installAvailableUpdate();
+
+    expect(updaterMock.downloadAvailableUpdate).toHaveBeenCalledOnce();
+    expect(updaterMock.installDownloadedUpdate).toHaveBeenCalledWith(5);
+    expect(updaterMock.relaunchApp).toHaveBeenCalled();
+  });
+
+  it("holds the install while a take is running and finishes it afterwards", async () => {
+    await seedOffer();
+    setAppState((state) => ({ ...state, activeRecordingMode: "dictate" }));
+    updaterMock.downloadAvailableUpdate.mockResolvedValueOnce({
+      status: "completed",
+      bytesRid: 6,
+    });
+
+    await installAvailableUpdate();
+
+    expect(getAppState().updater.status).toBe("awaitingInstall");
+    expect(updaterMock.installDownloadedUpdate).not.toHaveBeenCalled();
+
+    setAppState((state) => ({ ...state, activeRecordingMode: null }));
+    await installUpdateWhenSafe();
+
+    expect(updaterMock.installDownloadedUpdate).toHaveBeenCalledWith(6);
+    expect(updaterMock.relaunchApp).toHaveBeenCalled();
+  });
+
+  it("does not install while the app is still unsafe", async () => {
+    await seedOffer();
+    setAppState((state) => ({ ...state, activeRecordingMode: "dictate" }));
+    updaterMock.downloadAvailableUpdate.mockResolvedValueOnce({
+      status: "completed",
+      bytesRid: 7,
+    });
+
+    await installAvailableUpdate();
+    await installUpdateWhenSafe();
+
+    expect(getAppState().updater.status).toBe("awaitingInstall");
+    expect(updaterMock.installDownloadedUpdate).not.toHaveBeenCalled();
+  });
+
+  it("stops a transfer on request and keeps the offer for a retry", async () => {
+    await seedOffer();
+    let finish!: (value: { status: "cancelled" }) => void;
+    updaterMock.downloadAvailableUpdate.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    updaterMock.cancelUpdateDownload.mockResolvedValueOnce(true);
+
+    const download = installAvailableUpdate();
+    await vi.waitFor(() =>
+      expect(getAppState().updater.status).toBe("downloading"),
+    );
+
+    await cancelUpdateDownload();
+    expect(updaterMock.cancelUpdateDownload).toHaveBeenCalledWith(
+      expect.any(Number),
+    );
+
+    finish({ status: "cancelled" });
+    await download;
+
+    const { status, bytesRid, errorMessage } = getAppState().updater;
+    expect(status).toBe("cancelled");
+    expect(bytesRid).toBeNull();
+    // A cancel is a decision, not a failure: no error surface, no snackbar.
+    expect(errorMessage).toBeNull();
+    expect(updaterMock.closeAvailableUpdate).not.toHaveBeenCalled();
+  });
+
+  it("releases a package whose cancel arrived after the last chunk", async () => {
+    await seedOffer();
+    updaterMock.cancelUpdateDownload.mockResolvedValueOnce(true);
+    updaterMock.downloadAvailableUpdate.mockImplementationOnce(async () => {
+      await cancelUpdateDownload();
+      return { status: "completed", bytesRid: 8 };
+    });
+
+    await installAvailableUpdate();
+
+    expect(updaterMock.closeDownloadedUpdate).toHaveBeenCalledWith(8);
+    expect(getAppState().updater.status).toBe("cancelled");
+    expect(updaterMock.installDownloadedUpdate).not.toHaveBeenCalled();
+  });
+
+  it("joins a download already running instead of starting a second one", async () => {
+    await seedOffer();
+    let finish!: (value: { status: "completed"; bytesRid: number }) => void;
+    updaterMock.downloadAvailableUpdate.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+
+    const first = installAvailableUpdate();
+    await vi.waitFor(() =>
+      expect(getAppState().updater.status).toBe("downloading"),
+    );
+    const second = installAvailableUpdate();
+    finish({ status: "completed", bytesRid: 9 });
+    await Promise.all([first, second]);
+
+    expect(updaterMock.downloadAvailableUpdate).toHaveBeenCalledOnce();
+  });
+
+  it("records cancel intent before asking the native side", async () => {
+    await seedOffer();
+    let finish!: (value: { status: "completed"; bytesRid: number }) => void;
+    updaterMock.downloadAvailableUpdate.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    // The native side refuses because the transfer has not registered yet.
+    updaterMock.cancelUpdateDownload.mockResolvedValueOnce(false);
+
+    const download = installAvailableUpdate();
+    await vi.waitFor(() =>
+      expect(getAppState().updater.status).toBe("downloading"),
+    );
+
+    await cancelUpdateDownload();
+
+    expect(getAppState().updater.cancelRequested).toBe(true);
+
+    finish({ status: "completed", bytesRid: 11 });
+    await download;
+
+    // The intent stands even though the acknowledgement said no, so the
+    // package that arrived afterwards is released instead of installed.
+    expect(updaterMock.closeDownloadedUpdate).toHaveBeenCalledWith(11);
+    expect(getAppState().updater.status).toBe("cancelled");
+    expect(updaterMock.installDownloadedUpdate).not.toHaveBeenCalled();
+  });
+
+  it("waits for a take that started during the install before relaunching", async () => {
+    await seedOffer();
+    updaterMock.downloadAvailableUpdate.mockResolvedValueOnce({
+      status: "completed",
+      bytesRid: 12,
+    });
+    // The installer runs for long enough for a take to start under it.
+    updaterMock.installDownloadedUpdate.mockImplementationOnce(() => {
+      setAppState((state) => ({ ...state, activeRecordingMode: "dictate" }));
+      return Promise.resolve();
+    });
+
+    await installAvailableUpdate();
+
+    expect(updaterMock.relaunchApp).not.toHaveBeenCalled();
+    expect(getAppState().updater.relaunchPending).toBe(true);
+
+    setAppState((state) => ({ ...state, activeRecordingMode: null }));
+    await installUpdateWhenSafe();
+
+    expect(updaterMock.relaunchApp).toHaveBeenCalledOnce();
+  });
+
+  it("clears the busy state and asks for a manual restart when the relaunch fails", async () => {
+    await seedOffer();
+    updaterMock.downloadAvailableUpdate.mockResolvedValueOnce({
+      status: "completed",
+      bytesRid: 13,
+    });
+    updaterMock.relaunchApp.mockRejectedValueOnce(
+      new Error("relaunch refused"),
+    );
+
+    await installAvailableUpdate();
+
+    const { status, relaunchPending, dialogOpen, errorMessage } =
+      getAppState().updater;
+    // The bundle is installed, so the app is not busy with an update any more:
+    // staying in `installing` would block every later check.
+    expect(status).toBe("error");
+    expect(relaunchPending).toBe(false);
+    expect(dialogOpen).toBe(true);
+    expect(errorMessage).toContain("Restart mausVoice");
+  });
+
+  it("keeps the failure and the offer when the install step fails", async () => {
+    await seedOffer();
+    updaterMock.downloadAvailableUpdate.mockResolvedValueOnce({
+      status: "completed",
+      bytesRid: 10,
+    });
+    updaterMock.installDownloadedUpdate.mockRejectedValueOnce(
+      new Error("installer refused the package"),
+    );
+
+    await installAvailableUpdate();
+
+    const { status, errorMessage, bytesRid } = getAppState().updater;
+    expect(status).toBe("error");
+    expect(errorMessage).toContain("installer refused the package");
+    expect(bytesRid).toBeNull();
+    expect(updaterMock.closeDownloadedUpdate).toHaveBeenCalledWith(10);
+    expect(updaterMock.relaunchApp).not.toHaveBeenCalled();
   });
 });

@@ -24,6 +24,7 @@ import { useMemo } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useIsDarkMode } from "../../hooks/color-scheme.hooks";
+import { hasPendingUpdate } from "../../state/updater.state";
 import { useAppStore } from "../../store";
 import { springSnappy } from "../../styles/motion";
 import { chromeWash, inkSolid, surfaces } from "../../styles/palette";
@@ -37,7 +38,7 @@ import { getIsAssistantModeEnabled } from "../../utils/assistant-mode.utils";
 import { ListTile, type ListTileProps } from "../common/ListTile";
 import { MorphNavIcon } from "../common/MorphNavIcon";
 import { ScrollArea } from "../common/ScrollArea";
-import { UpdateListTile } from "./UpdateListTile";
+import { UpdateStatusControl } from "./UpdateStatusControl";
 
 const SidebarTile = ({
   path,
@@ -137,9 +138,7 @@ export const DashboardMenu = ({ onChoose }: DashboardMenuProps) => {
   const reduceMotion = useReducedMotion();
   const dark = useIsDarkMode();
 
-  const isUpdateAvailable = useAppStore(
-    (state) => state.updater.status === "ready",
-  );
+  const hasUpdate = useAppStore((state) => hasPendingUpdate(state.updater));
   const assistantModeEnabled = useAppStore(getIsAssistantModeEnabled);
 
   const navItems = useMemo<NavItem[]>(
@@ -251,7 +250,6 @@ export const DashboardMenu = ({ onChoose }: DashboardMenuProps) => {
         {list}
       </ScrollArea>
       <Box sx={{ mt: 1, p: 1.5, pt: 0, flexShrink: 0 }}>
-        {isUpdateAvailable && <UpdateListTile />}
         <List
           aria-label={intl.formatMessage({ defaultMessage: "Settings" })}
           disablePadding
@@ -280,17 +278,32 @@ export const DashboardMenu = ({ onChoose }: DashboardMenuProps) => {
             }}
           />
         </List>
-        {version.state === "success" && (
-          <Typography
-            variant="caption"
+        {(version.state === "success" || hasUpdate) && (
+          <Stack
+            direction="row"
             sx={{
-              display: "block",
               mt: 1,
               px: 2,
-              color: "text.secondary",
-              overflowWrap: "anywhere",
+              minHeight: 32,
+              alignItems: "center",
+              gap: 1,
             }}
-          >{`v${version.data}`}</Typography>
+          >
+            {version.state === "success" && (
+              <Typography
+                variant="caption"
+                sx={{
+                  color: "text.secondary",
+                  overflowWrap: "anywhere",
+                }}
+              >{`v${version.data}`}</Typography>
+            )}
+            {hasUpdate && (
+              <Box sx={{ ml: "auto", display: "flex" }}>
+                <UpdateStatusControl />
+              </Box>
+            )}
+          </Stack>
         )}
       </Box>
     </Stack>

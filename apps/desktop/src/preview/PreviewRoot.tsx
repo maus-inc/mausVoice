@@ -19,6 +19,10 @@ import { usePrewarmDashboardKeycap } from "../components/common/keycap3d.prewarm
 import { AppViewport } from "../components/root/AppViewport";
 import { RootConfetti } from "../components/root/RootConfetti";
 import { RootDialogs } from "../components/root/RootDialogs";
+// The production root mounts the update dialog from AppWithLoading, which the
+// preview does not run. Mounting it here is what lets a scenario capture the
+// dialog instead of leaving the update lifecycle half reviewable.
+import { UpdateDialog } from "../components/root/UpdateDialog";
 import { ClearLocalDataDialog } from "../components/settings/ClearLocalDataDialog";
 import { SnackbarEmitter } from "../components/root/SnackbarEmitter";
 import { PendingHistoryAnnouncer } from "../components/transcriptions/PendingHistoryRow";
@@ -202,6 +206,7 @@ export const PreviewRoot = () => {
         <PendingHistoryAnnouncer />
         <VoiceTypingTipSideEffects />
         <RootDialogs />
+        <UpdateDialog />
         <ClearLocalDataDialog />
         <Outlet />
         <PreviewToolbar />

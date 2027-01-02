@@ -35,9 +35,11 @@ import {
 } from "../../actions/remote-transcript.actions";
 import {
   checkForAppUpdates,
+  installUpdateWhenSafe,
   openUpdateDialog,
 } from "../../actions/updater.actions";
 import { INITIAL_ONBOARDING_STATE } from "../../state/onboarding.state";
+import { isSafeToRestartApp } from "../../utils/updater-readiness";
 import {
   refreshCurrentUser,
   setActiveDictationLanguage,
@@ -880,6 +882,25 @@ export const AppSideEffects = () => {
       getLogger().error(`Failed to open the update dialog: ${error}`);
     });
   });
+
+  // Installs a downloaded update, and restarts into an installed one, once the
+  // app may quit.
+  //
+  // `installAvailableUpdate` already tries immediately after the download, so
+  // this covers the case it cannot: the download finished mid-dictation, or
+  // while a History write, a chat response or a backup was still running. The
+  // action re-reads the state and re-checks the predicate, so this effect only
+  // has to fire on the transitions that can make a restart safe.
+  const updaterWorkPending = useAppStore(
+    (state) =>
+      state.updater.status === "awaitingInstall" ||
+      state.updater.relaunchPending,
+  );
+  const restartSafe = useAppStore(isSafeToRestartApp);
+  useEffect(() => {
+    if (!isMainWindow || !updaterWorkPending || !restartSafe) return;
+    void installUpdateWhenSafe();
+  }, [isMainWindow, updaterWorkPending, restartSafe]);
 
   useTauriListen<void>("tray-copy-last-transcript", async () => {
     if (!isMainWindow) return;
