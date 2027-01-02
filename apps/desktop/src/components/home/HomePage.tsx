@@ -57,7 +57,7 @@ export default function HomePage() {
         pb: 3,
       }}
     >
-      <Typography variant="h4" sx={{ fontWeight: 500, mb: 0.5 }}>
+      <Typography component="h1" variant="h4" sx={{ fontWeight: 500, mb: 0.5 }}>
         <FormattedMessage
           defaultMessage="Welcome back, {name}"
           values={{
