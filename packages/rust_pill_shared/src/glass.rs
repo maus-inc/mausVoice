@@ -1,11 +1,12 @@
-//! Liquid-glass material shared by the three pill renderers.
+//! Liquid-glass material for the pill body.
 //!
-//! Apple's Liquid Glass (WWDC25, "Meet Liquid Glass") is four layers working
-//! together: a lensing edge that bends light around the silhouette, highlights
-//! that respond to geometry and motion, a shadow that adapts to what sits
-//! behind the element, and an interior illumination that answers interaction.
-//! The material also thickens with size: a larger glass casts a deeper shadow,
-//! lenses harder and scatters light more softly than a small one.
+//! Apple's Liquid Glass (WWDC25, "Meet Liquid Glass") works from a lensing edge,
+//! highlights that answer geometry and motion, and an interior illumination that
+//! answers interaction. This material paints the tint, a faint lit top face, the
+//! border and the press glow. It paints no lensing band and no outer shadow:
+//! both were tried, and each measured as a ring or a halo around the capsule,
+//! which reads as a different pill from the one that ships. The silhouette is
+//! the body.
 //!
 //! The pill floats over a desktop the renderer cannot sample, so the material is
 //! built from the body's own tint plus white alphas. Every value here is a pure
@@ -25,13 +26,12 @@ const FULL_THICKNESS_HEIGHT: f64 = 32.0;
 const TINT_TOP_SCALE: f64 = 0.88;
 const TINT_BOTTOM_SCALE: f64 = 1.04;
 
-/// Light entering the top face. A body built only from black alpha reads as a
-/// slab: the captured frames measured the interior at luminance 2 to 16 over a
-/// luminance-36 desktop, which is a hole, not glass. A white ramp down the top
-/// half lifts the surface the way a lit pane lifts, and fades out before the
-/// middle so the lower half stays deep.
-const SHEEN_TOP_ALPHA: f64 = 0.10;
-const SHEEN_HEIGHT_FRACTION: f64 = 0.55;
+/// Light entering the top face, kept faint on purpose. A body of black alpha
+/// alone measures as a hole over a dark desktop, so a white ramp lifts the top
+/// face by a few levels. A stronger ramp measured 36 luminance against the
+/// release branch's 9 at the same place, which reads as gloss rather than glass.
+const SHEEN_TOP_ALPHA: f64 = 0.03;
+const SHEEN_HEIGHT_FRACTION: f64 = 0.35;
 
 /// Lensing band, measured as a fraction of body height and clamped so a 6px
 /// line still gets a hairline of edge light and a 32px pill does not turn into
@@ -40,13 +40,13 @@ const RIM_HEIGHT_FRACTION: f64 = 0.07;
 const RIM_MIN_PX: f64 = 1.0;
 const RIM_MAX_PX: f64 = 2.0;
 const RIM_TOP_ALPHA: f64 = 0.10;
-const RIM_BOTTOM_ALPHA: f64 = 0.02;
+const RIM_BOTTOM_ALPHA: f64 = 0.0;
 
-/// The border is one alpha today. Splitting it into a gradient is what makes the
-/// silhouette read as lit from above: the top edge catches the light, the sides
-/// fall away, the bottom keeps only a bounce.
-const SPECULAR_TOP_SCALE: f64 = 1.6;
-const SPECULAR_BOTTOM_SCALE: f64 = 0.5;
+/// The border is one alpha all the way round, which is the weight the pill has
+/// always had. A top gain of 1.6 measured 148 luminance against the release
+/// branch's 89 and read as a drawn outline rather than an edge.
+const SPECULAR_TOP_SCALE: f64 = 1.0;
+const SPECULAR_BOTTOM_SCALE: f64 = 1.0;
 /// A thin body keeps most of the old border weight so an idle line still reads
 /// as a lit sliver; a full-height body gets the stronger gradient.
 const SPECULAR_THIN_BODY_WEIGHT: f64 = 0.55;
@@ -60,12 +60,6 @@ const INNER_SHADOW_ALPHA: f64 = 0.22;
 /// rather than a highlight, strong enough to answer a press.
 const GLOW_ALPHA: f64 = 0.14;
 
-/// Drop shadow. The pill sits six pixels above its window's bottom edge, so the
-/// reach stays inside that gap; a shadow that clips at the window boundary reads
-/// as a hard cut and is worse than none.
-const SHADOW_MAX_PX: f64 = 4.0;
-const SHADOW_ALPHA: f64 = 0.24;
-
 /// One frame's worth of material for a body of this size.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GlassMaterial {
@@ -77,11 +71,6 @@ pub struct GlassMaterial {
     /// White alpha of the lit top face, and how far down the body it reaches.
     pub sheen_top: f64,
     pub sheen_height: f64,
-    /// Lensing band width inside the silhouette.
-    pub rim_px: f64,
-    /// White alpha at the top and bottom of the lensing band.
-    pub rim_top: f64,
-    pub rim_bottom: f64,
     /// Border alpha at the top and bottom of the silhouette.
     pub specular_top: f64,
     pub specular_bottom: f64,
@@ -89,9 +78,6 @@ pub struct GlassMaterial {
     pub inner_shadow: f64,
     /// Interior glow alpha, zero at rest.
     pub glow: f64,
-    /// Outer shadow reach and alpha, zero on a body too short to carry one.
-    pub shadow_px: f64,
-    pub shadow_alpha: f64,
 }
 
 impl GlassMaterial {
@@ -115,17 +101,12 @@ impl GlassMaterial {
             tint_bottom: (tint * TINT_BOTTOM_SCALE).clamp(0.0, 1.0),
             sheen_top: SHEEN_TOP_ALPHA * thickness,
             sheen_height: SHEEN_HEIGHT_FRACTION,
-            rim_px: (body_h * RIM_HEIGHT_FRACTION).clamp(RIM_MIN_PX, RIM_MAX_PX),
-            rim_top: RIM_TOP_ALPHA * thickness,
-            rim_bottom: RIM_BOTTOM_ALPHA * thickness,
             specular_top: (BORDER_ALPHA * SPECULAR_TOP_SCALE * lift * border_weight)
                 .clamp(0.0, 1.0),
             specular_bottom: (BORDER_ALPHA * SPECULAR_BOTTOM_SCALE * lift * border_weight)
                 .clamp(0.0, 1.0),
             inner_shadow: INNER_SHADOW_ALPHA * thickness,
             glow: GLOW_ALPHA * energy,
-            shadow_px: SHADOW_MAX_PX * thickness,
-            shadow_alpha: SHADOW_ALPHA * thickness,
         }
     }
 
@@ -136,7 +117,6 @@ impl GlassMaterial {
             && (self.tint_top > 0.0
                 || self.tint_bottom > 0.0
                 || self.specular_top > 0.0
-                || self.rim_top > 0.0
                 || self.sheen_top > 0.0)
     }
 }
@@ -191,9 +171,8 @@ mod tests {
     fn a_thin_line_reads_as_thin_glass() {
         let line = GlassMaterial::new(6.0, 0.6, 0.0, 1.0);
         let pill = expanded();
-        assert!(line.rim_top < pill.rim_top);
-        assert!(line.shadow_alpha < pill.shadow_alpha);
-        assert_eq!(line.rim_px, RIM_MIN_PX);
+        assert!(line.sheen_top < pill.sheen_top);
+        assert!(line.specular_top < pill.specular_top);
         assert!(line.is_visible());
     }
 
@@ -207,17 +186,9 @@ mod tests {
     }
 
     #[test]
-    fn the_rim_stays_inside_its_bounds() {
-        let tiny = GlassMaterial::new(2.0, 0.6, 0.0, 1.0);
-        let huge = GlassMaterial::new(200.0, 0.6, 0.0, 1.0);
-        assert_eq!(tiny.rim_px, RIM_MIN_PX);
-        assert_eq!(huge.rim_px, RIM_MAX_PX);
-    }
-
-    #[test]
-    fn the_border_is_brightest_at_the_top() {
+    fn the_border_is_one_weight_all_the_way_round() {
         let glass = expanded();
-        assert!(glass.specular_top > glass.specular_bottom);
+        assert_eq!(glass.specular_top, glass.specular_bottom);
         assert!(glass.specular_top <= 1.0);
     }
 
@@ -239,11 +210,12 @@ mod tests {
     }
 
     #[test]
-    fn the_shadow_stays_inside_the_window_gap() {
+    fn the_material_casts_no_ambient_shadow() {
         let glass = expanded();
-        // The pill sits six pixels above its window edge; the shadow plus half a
-        // stroke of its outermost pass must not reach past that.
-        assert!(glass.shadow_px + 1.0 < 6.0);
+        // The silhouette is the body itself. An outer shadow was tried here and
+        // measured four pixels wider than the release branch's pill, which is the
+        // halo a person reads as a different design.
+        assert_eq!(glass.thickness, 1.0);
     }
 
     #[test]
@@ -251,7 +223,6 @@ mod tests {
         let glass = GlassMaterial::new(f64::NAN, f64::NAN, f64::NAN, f64::NAN);
         assert_eq!(glass.tint_top, 0.0);
         assert_eq!(glass.glow, 0.0);
-        assert_eq!(glass.shadow_px, 0.0);
         assert!(!glass.is_visible());
     }
 

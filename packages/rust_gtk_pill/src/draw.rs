@@ -386,13 +386,13 @@ fn glass_energy(state: &PillState) -> f64 {
     }
 }
 
-/// Paints the glass body: shadow, tint, lensing band and interior glow.
+/// Paints the glass body: tint, lensing band and interior glow.
 ///
-/// The three layers are painted in the order light behaves. The shadow sits
-/// outside the silhouette and lands first. The tint and the lensing band are
-/// clipped to the contour so a dented pill lenses along its own edge instead of
-/// a rounded rectangle of the laid-out box. The glow paints last, inside the
-/// same clip, so it never spills past the material.
+/// The layers are clipped to the contour so a dented pill lenses along its own
+/// edge instead of a rounded rectangle of the laid-out box. Nothing paints
+/// outside the silhouette, so the pill's outline is its body and not a halo.
+/// The glow paints last, inside the same clip, so it never spills past the
+/// material.
 fn paint_glass_body(
     cr: &cairo::Context,
     outline: &rust_pill_shared::contour::Contour,
@@ -405,7 +405,6 @@ fn paint_glass_body(
     if !glass.is_visible() {
         return;
     }
-    paint_glass_shadow(cr, outline, &glass);
 
     cr.save().ok();
     trace_contour(cr, outline);
@@ -425,18 +424,6 @@ fn paint_glass_body(
         cr.paint().ok();
     }
 
-    if glass.rim_top > 0.0 {
-        let rim = outline.inset(glass.rim_px * 0.5);
-        let band = cairo::LinearGradient::new(bx, by, bx, by + bh);
-        band.add_color_stop_rgba(0.0, 1.0, 1.0, 1.0, glass.rim_top);
-        band.add_color_stop_rgba(0.55, 1.0, 1.0, 1.0, glass.rim_bottom);
-        band.add_color_stop_rgba(1.0, 1.0, 1.0, 1.0, glass.rim_bottom);
-        trace_contour(cr, &rim);
-        cr.set_source(&band).ok();
-        cr.set_line_width(glass.rim_px);
-        cr.stroke().ok();
-    }
-
     if glass.glow > 0.0 {
         let cx = bx + bw * 0.5;
         let cy = by + bh * 0.55;
@@ -448,33 +435,6 @@ fn paint_glass_body(
         cr.paint().ok();
     }
 
-    cr.restore().ok();
-}
-
-/// The outer shadow, as three stacked outset rings.
-///
-/// Cairo has no blur, so a single stroke reads as an outline drawn around the
-/// pill. Three rings at decreasing alpha approximate the falloff closely enough
-/// at this size, and their reach stays inside the gap between the pill and its
-/// window edge so the shadow cannot be clipped into a hard line.
-fn paint_glass_shadow(
-    cr: &cairo::Context,
-    outline: &rust_pill_shared::contour::Contour,
-    glass: &rust_pill_shared::glass::GlassMaterial,
-) {
-    if glass.shadow_alpha <= 0.0 || glass.shadow_px <= 0.0 {
-        return;
-    }
-    const PASSES: [(f64, f64); 3] = [(0.30, 0.55), (0.65, 0.30), (1.0, 0.15)];
-    cr.save().ok();
-    for (reach, weight) in PASSES {
-        let spread = glass.shadow_px * reach;
-        let ring = outline.outset(spread);
-        trace_contour(cr, &ring);
-        cr.set_source_rgba(0.0, 0.0, 0.0, glass.shadow_alpha * weight);
-        cr.set_line_width(1.2);
-        cr.stroke().ok();
-    }
     cr.restore().ok();
 }
 
