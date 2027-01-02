@@ -16,7 +16,7 @@ import {
 import { openExternalUrl } from "../../utils/open-url.utils";
 import { LAYERS } from "../../styles/layers";
 import { isReadOnlyFilesystemInstallError } from "@maus-inc/desktop-utils";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useId, useMemo, useState } from "react";
 import { FormattedMessage, useIntl, type IntlShape } from "react-intl";
 import { ReleaseNotesMarkdown } from "./ReleaseNotesMarkdown";
 import {
@@ -27,6 +27,10 @@ import { UpdaterStatus } from "../../state/updater.state";
 import { useAppStore } from "../../store";
 import { formatMediumDateTime, formatSize } from "../../utils/format.utils";
 import { ChangelogDialog } from "./ChangelogDialog";
+import {
+  compactDialogOrShortQuery,
+  focusableDialogContentSx,
+} from "../../styles/viewport";
 
 const getUpdaterUiState = ({
   status,
@@ -242,6 +246,7 @@ const UpdateDialogActions = ({
 
 export const UpdateDialog = () => {
   const intl = useIntl();
+  const titleId = useId();
   const dialogOpen = useAppStore((state) => state.updater.dialogOpen);
   const status = useAppStore((state) => state.updater.status);
   const availableVersion = useAppStore(
@@ -350,12 +355,27 @@ export const UpdateDialog = () => {
         }}
         fullWidth
         maxWidth="sm"
-        sx={{ zIndex: LAYERS.dialogRaised }}
+        aria-labelledby={titleId}
+        sx={{
+          zIndex: LAYERS.dialogRaised,
+          [compactDialogOrShortQuery]: {
+            "& .MuiDialog-paper": {
+              margin: 1.5,
+              width: "calc(100% - 24px)",
+              maxHeight: "calc(100% - 24px)",
+            },
+          },
+        }}
       >
-        <DialogTitle>
+        <DialogTitle id={titleId}>
           <FormattedMessage defaultMessage="Update available" />
         </DialogTitle>
-        <DialogContent>
+        <DialogContent
+          role="region"
+          aria-labelledby={titleId}
+          tabIndex={0}
+          sx={focusableDialogContentSx}
+        >
           <Stack spacing={2} sx={{ mt: 1 }}>
             <Stack spacing={0.5}>
               <Stack direction="row" spacing={1} sx={{ alignItems: "center" }}>

@@ -1,18 +1,19 @@
 import {
+  Alert,
   Button,
   Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
   Stack,
-  Typography,
 } from "@mui/material";
-import { useRef, useState } from "react";
-import { FormattedMessage, useIntl } from "react-intl";
+import { useId, useLayoutEffect, useRef, useState } from "react";
+import { FormattedMessage, useIntl, type IntlShape } from "react-intl";
+import { getLogger } from "../../utils/log.utils";
 import { showSnackbar } from "../../actions/app.actions";
 import { resetAutoLearnSessionState } from "../../actions/edit-watch.actions";
 import { getAuthRepo } from "../../repos";
-import { produceAppState, useAppStore } from "../../store";
+import { getAppState, produceAppState, useAppStore } from "../../store";
 import {
   clearAppLocalStorage,
   removeLocalDataClearPendingMarker,
@@ -29,6 +30,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { ConfirmationField } from "./ConfirmationField";
 import { ConsequenceList } from "./ConsequenceList";
 import { BusyButtonLabel } from "../common/BusyButtonLabel";
+import { revealFeedback } from "./reveal-feedback";
 
 /**
  * The literal that has to be typed before the deletion runs, matching the
@@ -42,11 +44,99 @@ import { BusyButtonLabel } from "../common/BusyButtonLabel";
  */
 const CONFIRMATION_PHRASE = "delete";
 
-export const DeleteAccountDialog = () => {
+const reportDeleteFailure = (
+  intl: IntlShape,
+  accountDeleted: boolean,
+  inline: boolean,
+  setDeleteError: (message: string) => void,
+) => {
+  const message = accountDeleted
+    ? intl.formatMessage({
+        defaultMessage:
+          "Deletion was not confirmed. Some local data may already have been removed. Local cleanup is incomplete.",
+      })
+    : intl.formatMessage({
+        defaultMessage:
+          "An error occurred while attempting to delete your account. Please try again later.",
+      });
+  if (inline) setDeleteError(message);
+  else showSnackbar(message);
+};
+
+const isCurrentDialogSession = (
+  mounted: boolean,
+  session: number,
+  requestSession: number,
+) =>
+  mounted &&
+  session === requestSession &&
+  getAppState().settings.deleteAccountDialog;
+
+const signOutAfterAccountDeletion = async () => {
+  try {
+    await getAuthRepo().signOut();
+  } catch (error) {
+    getLogger().error("Failed to sign out after account deletion", error);
+  }
+};
+
+const clearDeletedAccountData = async (subsystemStopFailed: boolean) => {
+  await invoke("clear_local_data");
+  resetPendingTranscriptionDeletes();
+  resetAutoLearnSessionState();
+  clearAppLocalStorage();
+  await signOutAfterAccountDeletion();
+  if (subsystemStopFailed) {
+    return;
+  }
+  await invoke("complete_local_data_clear");
+  removeLocalDataClearPendingMarker();
+};
+
+const useDeleteError = (open: boolean) => {
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
+  const session = useRef(0);
+  const mounted = useRef(false);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  useLayoutEffect(() => {
+    session.current += 1;
+    if (!open) setDeleteError(null);
+  }, [open]);
+  useLayoutEffect(() => {
+    if (deleteError) revealFeedback(contentRef.current, errorRef.current);
+  }, [deleteError]);
+
+  return {
+    deleteError,
+    setDeleteError,
+    contentRef,
+    errorRef,
+    session,
+    mounted,
+  };
+};
+
+const useDeleteAccountDialog = () => {
   const intl = useIntl();
+  const titleId = useId();
   const open = useAppStore((state) => state.settings.deleteAccountDialog);
   const [confirmationValue, setConfirmationValue] = useState("");
   const [busy, setBusy] = useState(false);
+  const {
+    deleteError,
+    setDeleteError,
+    contentRef,
+    errorRef,
+    session,
+    mounted,
+  } = useDeleteError(open);
   const deleteInFlight = useRef(false);
   const releaseClearRef = useRef<(() => void) | null>(null);
   const clearMarkerWasPreexistingRef = useRef(false);
@@ -67,6 +157,7 @@ export const DeleteAccountDialog = () => {
       state.settings.deleteAccountDialog = false;
     });
     setConfirmationValue("");
+    setDeleteError(null);
   };
 
   const ensureClearLease = async () => {
@@ -84,27 +175,6 @@ export const DeleteAccountDialog = () => {
     disableAnalyticsPersistenceForLocalDataClear();
   };
 
-  const signOutAfterAccountDeletion = async () => {
-    try {
-      await getAuthRepo().signOut();
-    } catch (error) {
-      console.error("Failed to sign out after account deletion", error);
-    }
-  };
-
-  const clearDeletedAccountData = async (subsystemStopFailed: boolean) => {
-    await invoke("clear_local_data");
-    resetPendingTranscriptionDeletes();
-    resetAutoLearnSessionState();
-    clearAppLocalStorage();
-    await signOutAfterAccountDeletion();
-    if (subsystemStopFailed) {
-      return;
-    }
-    await invoke("complete_local_data_clear");
-    removeLocalDataClearPendingMarker();
-  };
-
   const releaseClearAfterDeletionFailure = () => {
     if (accountDeletedRef.current) return;
     // If deletion failed, reopen only a clear marker created by this attempt.
@@ -117,7 +187,7 @@ export const DeleteAccountDialog = () => {
       clearMarkerWasPreexistingRef.current = false;
     } catch (cleanupError) {
       // Keep writes blocked if the durable marker cannot be removed.
-      console.error(
+      getLogger().error(
         "Failed to release local-data clear after account deletion failed",
         cleanupError,
       );
@@ -127,7 +197,8 @@ export const DeleteAccountDialog = () => {
   const handleSubmit = async () => {
     if (!isDeleteEnabled || busy || deleteInFlight.current) return;
     deleteInFlight.current = true;
-
+    const requestSession = session.current;
+    setDeleteError(null);
     setBusy(true);
     try {
       await ensureClearLease();
@@ -152,17 +223,16 @@ export const DeleteAccountDialog = () => {
       // local data after the reset.
       window.location.reload();
     } catch (error) {
-      console.error("Failed to finish account deletion cleanup", error);
-      showSnackbar(
-        accountDeletedRef.current
-          ? intl.formatMessage({
-              defaultMessage:
-                "Your account was deleted, but local cleanup is incomplete. Retry to finish clearing this device.",
-            })
-          : intl.formatMessage({
-              defaultMessage:
-                "An error occurred while attempting to delete your account. Please try again later.",
-            }),
+      getLogger().error("Failed to finish account deletion cleanup", error);
+      reportDeleteFailure(
+        intl,
+        accountDeletedRef.current,
+        isCurrentDialogSession(
+          mounted.current,
+          session.current,
+          requestSession,
+        ),
+        setDeleteError,
       );
       releaseClearAfterDeletionFailure();
     } finally {
@@ -171,27 +241,66 @@ export const DeleteAccountDialog = () => {
     }
   };
 
+  return {
+    titleId,
+    open,
+    busy,
+    clearInProgress,
+    handleClose,
+    contentRef,
+    deleteError,
+    errorRef,
+    confirmationValue,
+    setConfirmationValue,
+    isDeleteEnabled,
+    handleSubmit,
+  };
+};
+
+export const DeleteAccountDialog = () => {
+  const {
+    titleId,
+    open,
+    busy,
+    clearInProgress,
+    handleClose,
+    contentRef,
+    deleteError,
+    errorRef,
+    confirmationValue,
+    setConfirmationValue,
+    isDeleteEnabled,
+    handleSubmit,
+  } = useDeleteAccountDialog();
   return (
     <Dialog
+      aria-labelledby={titleId}
       open={open}
       onClose={busy || clearInProgress ? undefined : handleClose}
       fullWidth
       maxWidth="sm"
     >
-      <DialogTitle>
-        <Typography
-          variant="h6"
-          component="div"
-          color="error"
-          sx={{
-            fontWeight: 600,
-          }}
-        >
-          <FormattedMessage defaultMessage="Delete account" />
-        </Typography>
+      {/* The destructive colour is the signal here, not a smaller type step. */}
+      <DialogTitle id={titleId} sx={{ color: "error.main" }}>
+        <FormattedMessage defaultMessage="Delete account" />
       </DialogTitle>
-      <DialogContent>
+      <DialogContent
+        ref={contentRef}
+        role="region"
+        aria-labelledby={titleId}
+        tabIndex={0}
+      >
         <Stack spacing={2.5}>
+          {deleteError && (
+            <Alert
+              ref={errorRef}
+              severity="error"
+              variant="outlined"
+              sx={{ boxShadow: "none", overflowWrap: "anywhere" }}
+            >
+              {deleteError}
+            </Alert>
+          )}
           {/* The consequences are the dialog, so they are a list rather than a
               sentence: the same one the local-data wipe uses, for the same
               reason. Every line is something this build actually does — the
@@ -235,7 +344,18 @@ export const DeleteAccountDialog = () => {
           onClick={() => void handleSubmit()}
           variant="contained"
           color="error"
-          disabled={!isDeleteEnabled || busy}
+          disabled={!isDeleteEnabled}
+          aria-disabled={busy || undefined}
+          sx={{
+            '&[aria-disabled="true"]': {
+              color: "action.disabled",
+              backgroundColor: "action.disabledBackground",
+              boxShadow: "none",
+              pointerEvents: "none",
+            },
+          }}
+          // Keep the focused action available to assistive technology while the
+          // synchronous in-flight guard blocks duplicate activation.
           // The label stays in the DOM while the button is busy. Swapping it for
           // a bare spinner left the button with no accessible name during the
           // one flow that destroys the user's account, so a screen reader

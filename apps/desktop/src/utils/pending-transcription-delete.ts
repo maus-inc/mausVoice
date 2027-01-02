@@ -8,6 +8,7 @@ import {
   isLocalDataClearRequested,
   isMainLocalDataWindow,
   withLocalDataWriteSync,
+  withRequiredLocalDataWriteSync,
 } from "./local-data-write-gate";
 import { getLocalStorage } from "./local-storage.utils";
 import { unmarkTranscriptionSessionOnly } from "./session-only-transcriptions";
@@ -194,7 +195,9 @@ export const scheduleTranscriptionDelete = (
   snapshot: Transcription,
   delayMs: number,
 ): void => {
-  withLocalDataWriteSync((lease) => {
+  // The caller announces an undo window only after scheduling succeeds.
+  // A blocked write must throw rather than silently produce false success.
+  withRequiredLocalDataWriteSync((lease) => {
     const existing = pendingById.get(snapshot.id);
     if (existing) clearTimeout(existing.timer);
 
@@ -263,11 +266,11 @@ export const flushPendingTranscriptionDeletes = (): void => {
 };
 
 /** Next launch: finish deletes whose IPC never completed on quit. */
-export const resumePendingTranscriptionDeletes = (): void => {
-  if (!isMainLocalDataWindow()) return;
+export const resumePendingTranscriptionDeletes = (): Promise<void> => {
+  if (!isMainLocalDataWindow()) return Promise.resolve();
   hasResumed = true;
   const storage = getLocalStorage();
-  if (!storage) return;
+  if (!storage) return Promise.resolve();
 
   let stored: string[] = [];
   try {
@@ -277,17 +280,19 @@ export const resumePendingTranscriptionDeletes = (): void => {
       ? parsed.filter((id): id is string => typeof id === "string")
       : [];
   } catch {
-    return;
+    return Promise.resolve();
   }
 
+  const writes: Promise<void>[] = [];
   for (const id of stored) {
     if (!queuedIds.has(id)) {
       queuedIds.add(id);
       deletionRevision += 1;
     }
-    if (!pendingById.has(id)) void invokeDelete(id);
+    if (!pendingById.has(id)) writes.push(invokeDelete(id));
   }
   writeQueuedIds();
+  return Promise.all(writes).then(() => undefined);
 };
 
 /** Cancels pending delete timers after the native database has been cleared. */

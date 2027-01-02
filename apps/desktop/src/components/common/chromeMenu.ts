@@ -1,5 +1,7 @@
 import type { SxProps, Theme } from "@mui/material";
+import type { MenuProps as MuiMenuProps } from "@mui/material/Menu";
 import type { SystemStyleObject } from "@mui/system";
+import { OVERLAY_RADIUS } from "../../styles/overlay";
 import { activeRowSx } from "../../styles/selection";
 import { hairline, premiumSurface } from "../../styles/shadows";
 
@@ -10,9 +12,19 @@ import { hairline, premiumSurface } from "../../styles/shadows";
  */
 const MENU_VIEWPORT_INSET = 96;
 
+/**
+ * Menu paper radius.
+ *
+ * The rung now lives in `styles/overlay.ts` with the rest of the ladder. It is a
+ * length rather than a bare number on purpose: a number handed to a themed `sx`
+ * `borderRadius` is multiplied by the shape scale, which is how the old
+ * `borderRadius: 1.5` here rendered the paper at 21px around 14px rows.
+ */
+export const CHROME_MENU_RADIUS = OVERLAY_RADIUS.menu;
+
 /** Watermelon dropdown paper: hairline + rest lift, not hover-stage chrome. */
 const chromeMenuPaperStyles = (theme: Theme): SystemStyleObject<Theme> => ({
-  borderRadius: 1.5,
+  borderRadius: CHROME_MENU_RADIUS,
   py: 0.5,
   mt: 0.5,
   // Every chrome menu bounds itself and scrolls. Without a maxHeight the
@@ -32,7 +44,7 @@ const chromeMenuPaperStyles = (theme: Theme): SystemStyleObject<Theme> => ({
   }),
 });
 
-export const chromeMenuPaperSx: SxProps<Theme> = chromeMenuPaperStyles;
+export const chromeMenuPaperSx = chromeMenuPaperStyles;
 
 const chromeStyleSelectMenuPaperSx: SxProps<Theme> = (theme) => ({
   ...chromeMenuPaperStyles(theme),
@@ -45,7 +57,7 @@ const chromeStyleSelectMenuPaperSx: SxProps<Theme> = (theme) => ({
  * measured against. Symmetric radius, no stripes.
  */
 const chromeMenuItemSx = {
-  borderRadius: 1,
+  borderRadius: CHROME_MENU_RADIUS,
   mx: 0.5,
   my: 0.25,
   py: 0.75,
@@ -82,6 +94,35 @@ export const chromeSelectMenuProps = {
   },
 } as const;
 
+/**
+ * MUI Select applies `labelId` to both its combobox and popup listbox, but an
+ * `aria-label` on the Select names only the combobox. Mirror that same
+ * localized purpose on the listbox, preserving the caller's paper and other
+ * menu settings.
+ */
+export const withSelectListboxLabel = (
+  menuProps: Partial<MuiMenuProps>,
+  accessibleName: string,
+): Partial<MuiMenuProps> => {
+  const listSlotProps = menuProps.slotProps?.list;
+  return {
+    ...menuProps,
+    slotProps: {
+      ...menuProps.slotProps,
+      list:
+        typeof listSlotProps === "function"
+          ? (ownerState) => ({
+              ...listSlotProps(ownerState),
+              "aria-label": accessibleName,
+            })
+          : {
+              ...listSlotProps,
+              "aria-label": accessibleName,
+            },
+    },
+  };
+};
+
 export const chromeStyleSelectMenuProps = {
   slotProps: {
     paper: {
@@ -90,6 +131,15 @@ export const chromeStyleSelectMenuProps = {
   },
 } as const;
 
-export const chromeDialogPaperSx: SxProps<Theme> = {
-  borderRadius: 2.5,
-};
+/**
+ * A large dialog's paper, the second rung of the dialog radius ladder.
+ *
+ * DESIGN.md keeps two dialog sizes apart by corner: 14 for a standard dialog,
+ * 28 for a large one. The value is derived from the shape token and formatted
+ * as a length, so it stays tied to the ladder. A bare `2` here would have been
+ * read as a scale multiple and rendered 28px by accident, and `1.5` rendered
+ * 21px, which is how the menu paper drifted off the ladder.
+ */
+export const chromeDialogPaperSx: SxProps<Theme> = (theme) => ({
+  borderRadius: `${Number(theme.shape.borderRadius) * 2}px`,
+});

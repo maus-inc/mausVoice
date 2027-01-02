@@ -18,6 +18,11 @@ vi.mock("../../repos", () => ({
   getTranscriptionRepo: () => ({}),
 }));
 
+const saveMocks = vi.hoisted(() => ({ save: vi.fn() }));
+vi.mock("../../actions/auto-learn.actions", () => ({
+  saveCorrectedTranscript: saveMocks.save,
+}));
+
 vi.mock("react-intl", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react-intl")>();
   return {
@@ -32,6 +37,7 @@ vi.mock("react-intl", async (importOriginal) => {
 });
 
 import { TranscriptionDetailsDialog } from "./TranscriptionDetailsDialog";
+import { UnconfirmedTranscriptSaveError } from "../../utils/transcript-save-error";
 
 (
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -63,6 +69,14 @@ const render = async (container: HTMLElement) => {
   await act(async () => {
     root.render(createElement(TranscriptionDetailsDialog));
   });
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+  if (dialog) {
+    const titleId = dialog.getAttribute("aria-labelledby");
+    expect(titleId).toBeTruthy();
+    expect(document.getElementById(titleId!)?.textContent).toBe(
+      "Transcription Details",
+    );
+  }
   return root;
 };
 
@@ -87,6 +101,188 @@ describe("TranscriptionDetailsDialog post-processing model field", () => {
     root = null;
     container.remove();
     resetState();
+  });
+
+  it("names the editable transcript with its visible label", async () => {
+    seed({});
+    root = await render(container);
+    const edit = Array.from(document.querySelectorAll("button")).find(
+      (button) => button.textContent?.trim() === "Edit",
+    );
+    expect(edit).toBeDefined();
+    act(() => edit!.click());
+    const field = document.querySelector<HTMLTextAreaElement>(
+      'textarea:not([aria-hidden="true"])',
+    )!;
+    const label = document.getElementById(
+      field.getAttribute("aria-labelledby")!,
+    );
+    expect(label?.textContent).toBe("Final transcription");
+    expect(field.value).toBe("hello world");
+    expect(document.activeElement).toBe(field);
+    const cancel = Array.from(document.querySelectorAll("button")).find(
+      (button) => button.textContent?.trim() === "Cancel",
+    )!;
+    act(() => {
+      cancel.focus();
+      cancel.click();
+    });
+    expect(document.activeElement?.textContent?.trim()).toBe("Edit");
+    act(() =>
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      ),
+    );
+    expect(getAppState().transcriptions.detailsDialogOpen).toBe(false);
+  });
+
+  it("keeps a keyboard target when the focused Save becomes disabled", async () => {
+    saveMocks.save.mockReset().mockImplementation(() => new Promise(() => {}));
+    seed({});
+    root = await render(container);
+    const button = (name: string) =>
+      Array.from(document.querySelectorAll("button")).find(
+        (element) => element.textContent?.trim() === name,
+      )!;
+    act(() => button("Edit").click());
+    const field = document.querySelector<HTMLTextAreaElement>(
+      'textarea:not([aria-hidden="true"])',
+    )!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )!.set!.call(field, "corrected text");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const save = button("Save");
+    act(() => {
+      save.focus();
+      save.click();
+    });
+    expect(saveMocks.save).toHaveBeenCalledTimes(1);
+    expect(save.disabled).toBe(true);
+    expect(document.activeElement).toBe(button("Close"));
+    act(() =>
+      document.activeElement!.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      ),
+    );
+    expect(getAppState().transcriptions.detailsDialogOpen).toBe(false);
+  });
+
+  it("makes the feedback container the keyboard-scrollable region", async () => {
+    saveMocks.save.mockReset().mockResolvedValue({
+      learnedTerms: [],
+      failedTerms: 1,
+      dictionarySuppressed: false,
+    });
+    seed({});
+    root = await render(container);
+    const button = (name: string) =>
+      [...document.querySelectorAll("button")].find(
+        (element) => element.textContent?.trim() === name,
+      )!;
+    act(() => button("Edit").click());
+    const field = document.querySelector<HTMLTextAreaElement>(
+      'textarea:not([aria-hidden="true"])',
+    )!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )!.set!.call(field, "corrected text");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => button("Save").click());
+    const alert = document.querySelector<HTMLElement>('[role="alert"]')!;
+    expect(alert.tabIndex).toBe(0);
+    const rules = [...document.styleSheets]
+      .flatMap((sheet) => [...sheet.cssRules])
+      .map((rule) => rule.cssText)
+      .join("\n");
+    const classes = [...alert.classList].filter((name) =>
+      name.startsWith("css-"),
+    );
+    expect(
+      classes.some((name) =>
+        rules
+          .split("\n")
+          .some(
+            (rule) =>
+              rule.startsWith(`.${name} .MuiAlert-message`) &&
+              /overflow:\s*visible/.test(rule),
+          ),
+      ),
+    ).toBe(true);
+  });
+
+  it("retains a selectable draft and prevents retry after an unconfirmed transcript write", async () => {
+    saveMocks.save
+      .mockReset()
+      .mockRejectedValue(
+        new UnconfirmedTranscriptSaveError(new Error("response lost")),
+      );
+    seed({});
+    root = await render(container);
+    const button = (name: string) =>
+      [...document.querySelectorAll("button")].find(
+        (element) => element.textContent?.trim() === name,
+      )!;
+    act(() => button("Edit").click());
+    const field = document.querySelector<HTMLTextAreaElement>(
+      'textarea:not([aria-hidden="true"])',
+    )!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )!.set!.call(field, "my correction");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => button("Save").click());
+    expect(field.value).toBe("my correction");
+    expect(field.readOnly).toBe(true);
+    expect(field.disabled).toBe(false);
+    expect(button("Save").disabled).toBe(true);
+    expect(button("Cancel").disabled).toBe(true);
+    act(() => button("Cancel").click());
+    expect(field.value).toBe("my correction");
+    expect(field.isConnected).toBe(true);
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain(
+      "Your transcript may still be saved.",
+    );
+    expect(document.querySelector('[role="alert"] button')).toBeNull();
+    act(() => button("Save").click());
+    expect(saveMocks.save).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not move focus when a save starts from another control", async () => {
+    saveMocks.save.mockReset().mockImplementation(() => new Promise(() => {}));
+    seed({});
+    root = await render(container);
+    const button = (name: string) =>
+      Array.from(document.querySelectorAll("button")).find(
+        (element) => element.textContent?.trim() === name,
+      )!;
+    act(() => button("Edit").click());
+    const field = document.querySelector<HTMLTextAreaElement>(
+      'textarea:not([aria-hidden="true"])',
+    )!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(
+        HTMLTextAreaElement.prototype,
+        "value",
+      )!.set!.call(field, "corrected text");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const retranscribe = button("Retranscribe");
+    await act(async () => {
+      retranscribe.focus();
+      button("Save").click();
+    });
+    expect(saveMocks.save).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(retranscribe);
   });
 
   it("renders the persisted post-processing model", async () => {

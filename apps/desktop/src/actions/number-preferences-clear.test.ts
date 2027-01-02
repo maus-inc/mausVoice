@@ -1,3 +1,4 @@
+import { latestSnackbarMessage } from "../../test/helpers/snackbar";
 import type { User, UserPreferences } from "@maus-inc/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -75,8 +76,8 @@ describe("user and preference local-data clear & i18n guards", () => {
     userPrefsRepoMock.getUserPreferences.mockImplementation(() =>
       Promise.resolve(getAppState().userPrefs),
     );
-    userPrefsRepoMock.setUserPreferences.mockImplementation(
-      async (prefs) => prefs,
+    userPrefsRepoMock.setUserPreferences.mockImplementation((prefs) =>
+      Promise.resolve(prefs),
     );
   });
 
@@ -145,7 +146,7 @@ describe("user and preference local-data clear & i18n guards", () => {
 
     await expect(setUserName("Nuevo")).rejects.toThrow("sqlite busy");
 
-    expect(getAppState().snackbarMessage).toBe(
+    expect(latestSnackbarMessage()).toBe(
       esMessages.failed_to_save_username_please_try_again,
     );
   });

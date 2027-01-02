@@ -10,6 +10,11 @@ import {
 } from "@mui/material";
 import { openExternalUrl } from "../../utils/open-url.utils";
 import { FormattedMessage } from "react-intl";
+import { useId } from "react";
+import {
+  compactDialogOrShortQuery,
+  focusableDialogContentSx,
+} from "../../styles/viewport";
 
 type GpuMigrationDialogProps = {
   open: boolean;
@@ -20,6 +25,7 @@ export const GpuMigrationDialog = ({
   open,
   onClose,
 }: GpuMigrationDialogProps) => {
+  const titleId = useId();
   const handleOpenDownloadPage = () => {
     openExternalUrl(
       "https://maus-inc.github.io/mausVoice/",
@@ -28,11 +34,31 @@ export const GpuMigrationDialog = ({
   };
 
   return (
-    <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm">
-      <DialogTitle>
+    <Dialog
+      open={open}
+      onClose={onClose}
+      fullWidth
+      maxWidth="sm"
+      aria-labelledby={titleId}
+      sx={{
+        [compactDialogOrShortQuery]: {
+          "& .MuiDialog-paper": {
+            margin: 1.5,
+            width: "calc(100% - 24px)",
+            maxHeight: "calc(100% - 24px)",
+          },
+        },
+      }}
+    >
+      <DialogTitle id={titleId}>
         <FormattedMessage defaultMessage="The GPU app is being deprecated" />
       </DialogTitle>
-      <DialogContent>
+      <DialogContent
+        role="region"
+        aria-labelledby={titleId}
+        tabIndex={0}
+        sx={focusableDialogContentSx}
+      >
         <Stack spacing={2} sx={{ mt: 0.5 }}>
           <Alert severity="warning" variant="outlined">
             <FormattedMessage defaultMessage="The GPU version of mausVoice will no longer receive updates." />

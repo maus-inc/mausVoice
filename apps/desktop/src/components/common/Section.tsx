@@ -80,7 +80,6 @@ export const Section = ({
             <FormattedMessage defaultMessage="This setting is not available." />
           )
         }
-        disableInteractive
       >
         <span
           style={{

@@ -29,9 +29,9 @@ export const SNACKBAR_QUEUE_LIMIT = 20;
 
 export type ShowSnackbarOpts = {
   duration?: number;
-  transitionDuration?: number;
   mode?: SnackbarMode;
   action?: SnackbarAction;
+  compactScrollable?: boolean;
 };
 
 export const setSnackbar = (
@@ -47,8 +47,8 @@ export const setSnackbar = (
     message,
     mode,
     duration,
-    transitionDuration: opts?.transitionDuration,
     action: opts?.action,
+    compactScrollable: opts?.compactScrollable,
   });
   // Bounded, because entries are only ever removed by this line: the emitter
   // reads the queue and never trims it. A long session raises hundreds of these
@@ -60,15 +60,10 @@ export const setSnackbar = (
   if (overflow > 0) {
     draft.snackbarRequests.splice(0, overflow);
   }
-  // The scalars stay as a mirror of the newest request. They used to be the
-  // only copy, so a second message raised in the same tick overwrote the first
-  // and the first was never shown; the queue above is the real store now.
-  draft.snackbarMessage = message;
+  // The counter is what SnackbarEmitter re-runs on. It used to be the only
+  // store, so a second message raised in the same tick overwrote the first and
+  // the first was never shown; the queue above is the real store now.
   draft.snackbarCounter = counter;
-  draft.snackbarMode = mode;
-  draft.snackbarDuration = duration;
-  draft.snackbarTransitionDuration = opts?.transitionDuration;
-  draft.snackbarAction = opts?.action;
 };
 
 export const registerUsers = (draft: AppState, users: User[]): void => {

@@ -83,6 +83,35 @@ it("shows every snackbar raised in one tick, not only the last", async () => {
   }
 });
 
+it("preserves the compact-scrollable flag only for the requested notice", async () => {
+  const { root, container } = await mount();
+  try {
+    await act(() => {
+      showSnackbar("Persistent warning", {
+        mode: "error",
+        duration: Infinity,
+        compactScrollable: true,
+      });
+      showSnackbar("Ordinary message", { duration: Infinity });
+    });
+    await settleToasts((shown) => shown.length === 2);
+    const notices = [...document.querySelectorAll("[data-sonner-toast]")];
+    expect(
+      notices
+        .find((notice) => notice.textContent === "Persistent warning")
+        ?.classList.contains("toast-compact-scrollable"),
+    ).toBe(true);
+    expect(
+      notices
+        .find((notice) => notice.textContent === "Ordinary message")
+        ?.classList.contains("toast-compact-scrollable"),
+    ).toBe(false);
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+  }
+});
+
 it("keeps the counter order when three are raised together", async () => {
   const { root, container } = await mount();
   try {
@@ -113,8 +142,4 @@ it("keeps the newest requests when the queue overflows", () => {
   expect(requests).toHaveLength(SNACKBAR_QUEUE_LIMIT);
   expect(requests[0].message).toBe("message 5");
   expect(requests.at(-1)?.message).toBe(`message ${SNACKBAR_QUEUE_LIMIT + 4}`);
-  // The scalar mirror still describes the newest request, not the trim.
-  expect(getAppState().snackbarMessage).toBe(
-    `message ${SNACKBAR_QUEUE_LIMIT + 4}`,
-  );
 });

@@ -73,3 +73,58 @@ it("forwards hover-intent handlers to the row shell", () => {
     container.remove();
   }
 });
+
+it("keeps row hover and focus affordances while forwarding intent handlers", () => {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const onPointerEnter = vi.fn();
+  const onPointerLeave = vi.fn();
+  const onFocus = vi.fn();
+  const onBlur = vi.fn();
+  const Pointer =
+    typeof PointerEvent === "function" ? PointerEvent : MouseEvent;
+  try {
+    act(() =>
+      root.render(
+        <MemoryRouter>
+          <ListTile
+            title="Settings"
+            onClick={() => undefined}
+            trailing={<span>Idle</span>}
+            trailingHover={<span>Hover</span>}
+            shellHandlers={{ onPointerEnter, onPointerLeave, onFocus, onBlur }}
+          />
+        </MemoryRouter>,
+      ),
+    );
+    const shell = container.firstElementChild as HTMLElement;
+    const row = container.querySelector<HTMLElement>('[role="button"]')!;
+    const hover = [...container.querySelectorAll("span")].find(
+      (e) => e.textContent === "Hover",
+    )!;
+    const wrapper = hover.closest(".MuiIconButton-root") as HTMLElement;
+    expect(getComputedStyle(wrapper).display).toBe("none");
+    act(() => {
+      shell.dispatchEvent(new Pointer("pointerover", { bubbles: true }));
+      shell.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+    });
+    expect(onPointerEnter).toHaveBeenCalledTimes(1);
+    expect(getComputedStyle(wrapper).display).not.toBe("none");
+    act(() => {
+      shell.dispatchEvent(new Pointer("pointerout", { bubbles: true }));
+      shell.dispatchEvent(new MouseEvent("mouseout", { bubbles: true }));
+    });
+    expect(onPointerLeave).toHaveBeenCalledTimes(1);
+    expect(getComputedStyle(wrapper).display).toBe("none");
+    act(() => row.focus());
+    expect(onFocus).toHaveBeenCalledTimes(1);
+    expect(getComputedStyle(wrapper).display).not.toBe("none");
+    act(() => row.blur());
+    expect(onBlur).toHaveBeenCalledTimes(1);
+    expect(getComputedStyle(wrapper).display).toBe("none");
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+  }
+});

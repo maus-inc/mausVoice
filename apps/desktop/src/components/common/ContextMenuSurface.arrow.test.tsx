@@ -6,6 +6,11 @@ import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
 import { ContextMenu } from "./ContextMenuSurface";
 
 ensureUiHarness();
+vi.mock("react-intl", async (importOriginal) => {
+  const { reactIntlMockModule } =
+    await import("../../../test/helpers/react-intl-mock");
+  return reactIntlMockModule(importOriginal);
+});
 
 it("starts ArrowUp at the last enabled action", () => {
   const host = document.createElement("div");

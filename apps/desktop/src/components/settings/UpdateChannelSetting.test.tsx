@@ -210,3 +210,116 @@ it("renders the update-channel control and confirmation from the real German cat
   );
   expect(document.body.textContent).toContain(de.join_beta);
 });
+
+it("focuses the explanation when the beta confirmation opens", async () => {
+  seedChannel("stable");
+  renderSetting();
+  await act(async () => {
+    (tabByName("Beta") as HTMLElement).click();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  });
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  const explanation = dialog.querySelector<HTMLElement>(
+    ".MuiDialogContent-root",
+  )!;
+  expect(document.activeElement).toBe(explanation);
+  expect(explanation.tabIndex).toBe(0);
+  expect(setUpdateChannelMock).not.toHaveBeenCalled();
+});
+
+it("lets the user dismiss beta confirmation if installation starts while it is open", async () => {
+  seedChannel("stable");
+  renderSetting();
+  act(() => (tabByName("Beta") as HTMLElement).click());
+  act(() => {
+    setAppState((state) => ({
+      ...state,
+      updater: { ...state.updater, status: "downloading" },
+    }));
+  });
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  const buttons = [...dialog.querySelectorAll("button")];
+  const cancel = buttons.find(
+    (button) => button.textContent?.trim() === "Cancel",
+  )!;
+  const join = buttons.find((button) =>
+    button.textContent?.includes("Join beta"),
+  )!;
+  expect(cancel.getAttribute("aria-disabled")).not.toBe("true");
+  expect(join.getAttribute("aria-disabled")).toBe("true");
+  expect(dialog.querySelector('[role="status"]')?.textContent).toBe(
+    "Downloading update...",
+  );
+  act(() => join.click());
+  expect(setUpdateChannelMock).not.toHaveBeenCalled();
+  act(() => cancel.click());
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 350));
+  });
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 60));
+  });
+  expect(document.activeElement).toBe(tabByName("Stable"));
+  expect(setUpdateChannelMock).not.toHaveBeenCalled();
+});
+
+it("rejects a stale confirmation event before an install state change renders", () => {
+  seedChannel("stable");
+  renderSetting();
+  act(() => (tabByName("Beta") as HTMLElement).click());
+  const join = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+    (button) => button.textContent?.trim() === "Join beta",
+  )!;
+  act(() => {
+    setAppState((state) => ({
+      ...state,
+      updater: { ...state.updater, status: "installing" },
+    }));
+    join.click();
+  });
+  expect(setUpdateChannelMock).not.toHaveBeenCalled();
+  expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+});
+
+it("restores focus to the selected channel while a confirmed save is pending", async () => {
+  seedChannel("stable");
+  setUpdateChannelMock.mockReturnValueOnce(new Promise(() => undefined));
+  renderSetting();
+  const beta = tabByName("Beta") as HTMLElement;
+  act(() => {
+    beta.focus();
+    beta.click();
+  });
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  const join = [...dialog.querySelectorAll<HTMLButtonElement>("button")].find(
+    (button) => button.textContent?.trim() === "Join beta",
+  )!;
+  act(() => {
+    join.focus();
+    join.click();
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  });
+  expect(setUpdateChannelMock).toHaveBeenCalledOnce();
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 60));
+  });
+  expect(document.activeElement).toBe(tabByName("Stable"));
+});
+
+it("ignores an update-channel event before the installing state has rendered", () => {
+  seedChannel("stable");
+  renderSetting();
+  const beta = tabByName("Beta") as HTMLElement;
+  act(() => {
+    setAppState((state) => ({
+      ...state,
+      updater: { ...state.updater, status: "installing" },
+    }));
+    beta.click();
+  });
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(setUpdateChannelMock).not.toHaveBeenCalled();
+});

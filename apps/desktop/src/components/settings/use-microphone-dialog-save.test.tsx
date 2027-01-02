@@ -27,7 +27,11 @@ const Harness = ({
   open: boolean;
   savedPreference: string | null;
 }) => {
-  latest = useMicrophoneDialogSave({ open, savedPreference });
+  latest = useMicrophoneDialogSave({
+    open,
+    savedPreference,
+    onSaved: () => {},
+  });
   return null;
 };
 

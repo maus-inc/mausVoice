@@ -109,9 +109,23 @@ describe("StyleHotkeysDialog post-processing gate", () => {
     setPostProcessingEnabled(false);
     await renderDialog();
 
-    // Fast local styling keeps hotkeys usable
+    // Fast local styling keeps hotkeys usable.
     expect(findEditableHotkey()).toBeDefined();
     expect(findButton("Save")?.disabled).toBe(false);
+
+    const name = [...document.querySelectorAll("p")].find(
+      (element) => element.textContent === tone.name,
+    )!;
+    const nameColumn = name.parentElement!;
+    const rules = [...document.styleSheets].flatMap((sheet) =>
+      [...sheet.cssRules].filter(
+        (rule): rule is CSSStyleRule =>
+          rule instanceof CSSStyleRule &&
+          rule.style.flex === "1 1 120px" &&
+          nameColumn.matches(rule.selectorText),
+      ),
+    );
+    expect(rules.some((rule) => rule.style.flex === "1 1 120px")).toBe(true);
   });
 
   it("keeps hotkey editing available when post-processing is configured", async () => {

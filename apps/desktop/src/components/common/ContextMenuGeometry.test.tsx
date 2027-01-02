@@ -5,6 +5,11 @@ import { expect, it, vi } from "vitest";
 import { ensureUiHarness } from "../../../test/helpers/jsdom-ui-harness";
 import { ContextMenu } from "./ContextMenuSurface";
 import { useContextMenu } from "./useContextMenu";
+vi.mock("react-intl", async (importOriginal) => {
+  const { reactIntlMockModule } =
+    await import("../../../test/helpers/react-intl-mock");
+  return reactIntlMockModule(importOriginal);
+});
 
 ensureUiHarness();
 const rect = (top: number, bottom: number, width = 180) =>

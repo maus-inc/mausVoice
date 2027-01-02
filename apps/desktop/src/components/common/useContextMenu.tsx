@@ -20,6 +20,7 @@ import {
 interface ContextMenuState {
   position: { left: number; top: number };
   items: ContextMenuItem[];
+  ariaLabel?: string;
   anchor: { clientX: number; clientY: number };
 }
 
@@ -138,9 +139,14 @@ export interface UseContextMenuReturn {
    * event (`e.nativeEvent`). Accepting the native `MouseEvent` (rather than
    * the React synthetic wrapper) keeps the same entry point usable from
    * native DOM listeners such as the provider's global `contextmenu` handler,
-   * where a synthetic event does not exist.
+   * where a synthetic event does not exist. Pass a localized menu purpose when
+   * the surface has one; otherwise the shared “Context menu” name is used.
    */
-  handleContextMenu: (e: MouseEvent, items: ContextMenuItem[]) => void;
+  handleContextMenu: (
+    e: MouseEvent,
+    items: ContextMenuItem[],
+    ariaLabel?: string,
+  ) => void;
   /** Render this in your component tree at the location where the menu should appear. */
   renderMenu: () => React.ReactElement | null;
   /**
@@ -225,7 +231,7 @@ export const useContextMenu = (): UseContextMenuReturn => {
   );
 
   const handleContextMenu = useCallback(
-    (e: MouseEvent, items: ContextMenuItem[]) => {
+    (e: MouseEvent, items: ContextMenuItem[], ariaLabel?: string) => {
       // Bail before suppressing the native menu: an empty item list means
       // there is nothing to show, so the default context menu should win.
       if (items.length === 0) return;
@@ -251,6 +257,7 @@ export const useContextMenu = (): UseContextMenuReturn => {
       setState({
         position,
         items,
+        ariaLabel,
         anchor: { clientX: e.clientX, clientY: e.clientY },
       });
     },
@@ -373,7 +380,7 @@ export const useContextMenu = (): UseContextMenuReturn => {
           zIndex: LAYERS.popover,
         }}
       >
-        <ContextMenu items={wrappedItems} />
+        <ContextMenu items={wrappedItems} ariaLabel={state.ariaLabel} />
       </Box>,
       // Portal to <body>: a transformed/filtered ancestor (Framer Motion
       // route wrappers keep one) would re-anchor `position: fixed` and clip

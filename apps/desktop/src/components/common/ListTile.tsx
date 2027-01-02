@@ -114,18 +114,24 @@ const ListTileContent = ({
   subtitle,
   trailing,
   inFlow,
+  parentFocus,
 }: {
   leading: ReactNode;
   title: ReactNode;
   subtitle: ReactNode;
   trailing: ReactNode;
   inFlow: boolean;
+  parentFocus?: boolean;
 }) => (
   <Stack direction="row" sx={{ alignItems: "center", width: "100%" }}>
     {leading ? <ListTileLeading>{leading}</ListTileLeading> : null}
     <Box sx={{ flexGrow: 1, overflow: "hidden" }}>
       <ListItemText
-        primary={<OverflowTypography>{title}</OverflowTypography>}
+        primary={
+          <OverflowTypography parentFocus={inFlow ? undefined : parentFocus}>
+            {title}
+          </OverflowTypography>
+        }
         secondary={subtitle}
       />
     </Box>
@@ -164,12 +170,51 @@ type ListTileBodyProps = {
   content: ReactNode;
   indicator: ReactNode;
   trailing: ReactNode;
+  onRowFocus: () => void;
+  onRowBlur: () => void;
 };
 
 /**
  * A clickable row's trailing controls render outside its button (never nested
  * inside it); plain clicks in the slot still forward to the row action.
  */
+const ListTileStaticBody = ({
+  disabled,
+  content,
+  indicator,
+}: Pick<ListTileBodyProps, "disabled" | "content" | "indicator">) => (
+  <>
+    {indicator}
+    <Box
+      inert={disabled}
+      sx={{
+        width: "100%",
+        minWidth: 0,
+        boxSizing: "border-box",
+        px: 2,
+        py: 1.25,
+        mb: 0.5,
+        opacity: disabled
+          ? (theme) => theme.palette.action.disabledOpacity
+          : undefined,
+      }}
+    >
+      {content}
+    </Box>
+  </>
+);
+
+const ListTileTrailingSlot = ({
+  disabled,
+  onClick,
+  trailing,
+}: Pick<ListTileBodyProps, "disabled" | "onClick" | "trailing">) =>
+  trailing ? (
+    <Box onClick={disabled ? undefined : onClick} sx={{ flexShrink: 0 }}>
+      {trailing}
+    </Box>
+  ) : null;
+
 const ListTileBody = ({
   isClickable,
   selected,
@@ -182,28 +227,16 @@ const ListTileBody = ({
   content,
   indicator,
   trailing,
+  onRowFocus,
+  onRowBlur,
 }: ListTileBodyProps) => {
   if (!isClickable) {
     return (
-      <>
-        {indicator}
-        <Box
-          inert={disabled}
-          sx={{
-            width: "100%",
-            minWidth: 0,
-            boxSizing: "border-box",
-            px: 2,
-            py: 1.25,
-            mb: 0.5,
-            opacity: disabled
-              ? (theme) => theme.palette.action.disabledOpacity
-              : undefined,
-          }}
-        >
-          {content}
-        </Box>
-      </>
+      <ListTileStaticBody
+        disabled={disabled}
+        content={content}
+        indicator={indicator}
+      />
     );
   }
 
@@ -216,6 +249,8 @@ const ListTileBody = ({
         aria-checked={ariaChecked}
         aria-current={ariaCurrent}
         onClick={onClick}
+        onFocus={onRowFocus}
+        onBlur={onRowBlur}
         disabled={disabled}
         disableRipple={disableRipple}
         sx={{
@@ -233,11 +268,11 @@ const ListTileBody = ({
       >
         {content}
       </ListItemButton>
-      {trailing ? (
-        <Box onClick={disabled ? undefined : onClick} sx={{ flexShrink: 0 }}>
-          {trailing}
-        </Box>
-      ) : null}
+      <ListTileTrailingSlot
+        disabled={disabled}
+        onClick={onClick}
+        trailing={trailing}
+      />
     </>
   );
 };
@@ -306,6 +341,122 @@ export type ListTileElement<C extends ListTileComponent> = C extends "li"
   ? HTMLLIElement
   : HTMLDivElement;
 
+type ListTileViewProps = {
+  isClickable: boolean;
+  selected: boolean;
+  disabled: boolean | undefined;
+  itemRole: React.AriaRole | undefined;
+  ariaChecked: React.AriaAttributes["aria-checked"];
+  ariaCurrent: React.AriaAttributes["aria-current"];
+  disableRipple: boolean;
+  onClick: ListTileProps["onClick"];
+  leading: ReactNode;
+  title: ReactNode;
+  subtitle: ReactNode;
+  trailing: ReactNode;
+  trailingHover: ReactNode;
+  hovered: boolean;
+  indicator: ReactNode;
+  parentFocus: boolean;
+  onRowFocus: () => void;
+  onRowBlur: () => void;
+};
+
+const ListTileView = ({
+  isClickable,
+  selected,
+  disabled,
+  itemRole,
+  ariaChecked,
+  ariaCurrent,
+  disableRipple,
+  onClick,
+  leading,
+  title,
+  subtitle,
+  trailing,
+  trailingHover,
+  hovered,
+  indicator,
+  parentFocus,
+  onRowFocus,
+  onRowBlur,
+}: ListTileViewProps) => {
+  const trailingNode = (
+    <ListTileTrailing idle={trailing} hover={trailingHover} hovered={hovered} />
+  );
+  return (
+    <ListTileBody
+      isClickable={isClickable}
+      selected={selected}
+      disabled={disabled}
+      roleProps={buildRoleProps(itemRole)}
+      ariaChecked={ariaChecked}
+      ariaCurrent={ariaCurrent}
+      disableRipple={disableRipple}
+      onClick={onClick}
+      onRowFocus={onRowFocus}
+      onRowBlur={onRowBlur}
+      content={
+        <ListTileContent
+          leading={leading}
+          title={title}
+          subtitle={subtitle}
+          trailing={trailingNode}
+          inFlow={!isClickable}
+          parentFocus={parentFocus}
+        />
+      }
+      indicator={indicator}
+      trailing={trailingNode}
+    />
+  );
+};
+
+type ListTileShellProps = React.HTMLAttributes<HTMLElement> & {
+  disablePadding: boolean;
+  sx: SxProps;
+};
+
+/**
+ * `ListItem` declares `component` through a generic overload that cannot accept
+ * a ref for an unresolved `C`, so each element is named literally here. That is
+ * what lets the forwarded ref carry the real element type instead of being
+ * widened away to `HTMLDivElement` for both.
+ */
+function ListTileFrame<C extends ListTileComponent = "div">({
+  component,
+  forwardedRef,
+  shellProps,
+  children,
+}: Readonly<{
+  component: C;
+  forwardedRef: React.Ref<ListTileElement<C>>;
+  shellProps: ListTileShellProps;
+  children: ReactNode;
+}>) {
+  if (component === "li") {
+    return (
+      <ListItem
+        {...shellProps}
+        component="li"
+        ref={forwardedRef as unknown as React.Ref<HTMLLIElement>}
+      >
+        {children}
+      </ListItem>
+    );
+  }
+  return (
+    <ListItem
+      {...shellProps}
+      component="div"
+      ref={forwardedRef as unknown as React.Ref<HTMLDivElement>}
+    >
+      {children}
+    </ListItem>
+  );
+}
+
 export const ListTile = forwardRef(function ListTile<
   C extends ListTileComponent = "div",
 >(
@@ -331,72 +482,44 @@ export const ListTile = forwardRef(function ListTile<
 ) {
   const { hovered, shellHandlers: rowHandlers } = useListTileHover();
   const isClickable = Boolean(onClick);
+  const [rowFocused, setRowFocused] = useState(false);
+  const handleRowFocus = () => setRowFocused(true);
+  const handleRowBlur = () => setRowFocused(false);
 
-  const content = (
-    <ListTileContent
-      leading={leading}
-      title={title}
-      subtitle={subtitle}
-      trailing={
-        <ListTileTrailing
-          idle={trailing}
-          hover={trailingHover}
-          hovered={hovered}
-        />
-      }
-      inFlow={!isClickable}
-    />
-  );
-
-  const body = (
-    <ListTileBody
-      isClickable={isClickable}
-      selected={selected}
-      disabled={disabled}
-      roleProps={buildRoleProps(itemRole)}
-      ariaChecked={ariaChecked}
-      ariaCurrent={ariaCurrent}
-      disableRipple={disableRipple}
-      onClick={onClick}
-      content={content}
-      indicator={indicator}
-      trailing={
-        <ListTileTrailing
-          idle={trailing}
-          hover={trailingHover}
-          hovered={hovered}
-        />
-      }
-    />
-  );
-
-  const shellProps = {
+  const shellProps: ListTileShellProps = {
     ...rowHandlers,
     ...shellHandlers,
     disablePadding: true,
     sx: [{ position: "relative" }, ...normalizeSx(sx)] as SxProps,
   };
 
-  // `ListItem` declares `component` through a generic overload that cannot
-  // accept a ref for an unresolved `C`, so each element is named literally
-  // here. That is what lets the forwarded ref carry the real element type
-  // instead of being widened away to `HTMLDivElement` for both.
-  return component === "li" ? (
-    <ListItem
-      component="li"
-      ref={ref as React.Ref<HTMLLIElement>}
-      {...shellProps}
+  return (
+    <ListTileFrame
+      component={component}
+      forwardedRef={ref}
+      shellProps={shellProps}
     >
-      {body}
-    </ListItem>
-  ) : (
-    <ListItem
-      component="div"
-      ref={ref as React.Ref<HTMLDivElement>}
-      {...shellProps}
-    >
-      {body}
-    </ListItem>
+      <ListTileView
+        isClickable={isClickable}
+        selected={selected}
+        disabled={disabled}
+        itemRole={itemRole}
+        ariaChecked={ariaChecked}
+        ariaCurrent={ariaCurrent}
+        disableRipple={disableRipple}
+        onClick={onClick}
+        leading={leading}
+        title={title}
+        subtitle={subtitle}
+        trailing={trailing}
+        trailingHover={trailingHover}
+        hovered={hovered}
+        indicator={indicator}
+        parentFocus={rowFocused}
+        onRowFocus={handleRowFocus}
+        onRowBlur={handleRowBlur}
+      />
+    </ListTileFrame>
   );
 }) as <C extends ListTileComponent = "div">(
   props: ListTileProps<C> & { ref?: React.Ref<ListTileElement<C>> },

@@ -21,24 +21,34 @@ export const prepareStyleDeleteFocus = (id: string) => {
       if (
         !page.isConnected ||
         row.isConnected ||
+        [...page.querySelectorAll<HTMLElement>("[data-manual-style-row]")].some(
+          (candidate) => candidate.dataset.manualStyleRow === id,
+        ) ||
         (document.activeElement !== document.body &&
           document.activeElement !== active)
       )
         return;
       const target =
         candidates
-          .filter((candidate) => candidate.isConnected)
+          .filter(
+            (candidate) =>
+              candidate.isConnected &&
+              !candidate.closest('[aria-hidden="true"], [inert]'),
+          )
           .map((candidate) =>
             candidate.querySelector<HTMLButtonElement>(
               "[data-manual-style-more]:not(:disabled)",
             ),
           )
-          .find(Boolean) ??
+          .find(
+            (button) =>
+              button && !button.closest('[aria-hidden="true"], [inert]'),
+          ) ??
         [
           ...page.querySelectorAll<HTMLButtonElement>(
             "[data-manual-style-add]:not(:disabled)",
           ),
-        ].find((button) => !button.closest('[aria-hidden="true"]'));
+        ].find((button) => !button.closest('[aria-hidden="true"], [inert]'));
       target?.focus();
     });
 };

@@ -2,24 +2,14 @@ use crate::platform::linux::keystroke::KeystrokeFailure;
 use crate::platform::paste_keybind::{parse_paste_keystroke, PasteKeystroke};
 use crate::platform::PasteTextError;
 use std::process::Command;
-use std::sync::Mutex;
 use std::{thread, time::Duration};
-
-static CLIPBOARD_HOLD: Mutex<Option<arboard::Clipboard>> = Mutex::new(None);
-
-pub(crate) fn clipboard_get() -> Result<String, String> {
-    arboard::Clipboard::new()
-        .and_then(|mut cb| cb.get_text())
-        .map_err(|err| format!("clipboard get failed: {err}"))
-}
 
 pub(crate) fn clipboard_set(text: &str) -> Result<(), String> {
     let mut cb =
         arboard::Clipboard::new().map_err(|err| format!("clipboard create failed: {err}"))?;
     cb.set_text(text.to_string())
         .map_err(|err| format!("clipboard set failed: {err}"))?;
-    let mut guard = CLIPBOARD_HOLD.lock().unwrap_or_else(|p| p.into_inner());
-    *guard = Some(cb);
+    crate::platform::hold_clipboard(cb);
     Ok(())
 }
 
@@ -247,10 +237,14 @@ fn paste_via_clipboard(
     skip_clipboard_restore: bool,
 ) -> Result<(), PasteTextError> {
     let style = parse_paste_keystroke(keybind);
-    let previous = if skip_clipboard_restore {
+    let restore = if skip_clipboard_restore {
         None
     } else {
-        clipboard_get().ok()
+        Some(crate::platform::CLIPBOARD_RESTORE.begin(|| {
+            arboard::Clipboard::new()
+                .map(|mut clipboard| crate::platform::SavedClipboard::save(&mut clipboard))
+                .unwrap_or(crate::platform::SavedClipboard::Empty)
+        }))
     };
 
     clipboard_set(text).map_err(PasteTextError::NothingDelivered)?;
@@ -258,10 +252,12 @@ fn paste_via_clipboard(
 
     simulate_paste_keystroke(style).map_err(KeystrokeFailure::into_paste_error)?;
 
-    if let Some(old) = previous {
+    if let Some(generation) = restore {
         thread::spawn(move || {
             thread::sleep(Duration::from_millis(800));
-            let _ = clipboard_set(&old);
+            if let Some(previous) = crate::platform::CLIPBOARD_RESTORE.take_if_current(generation) {
+                previous.restore();
+            }
         });
     }
 

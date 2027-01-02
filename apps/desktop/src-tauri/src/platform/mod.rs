@@ -312,18 +312,262 @@ impl SavedClipboard {
         Self::Empty
     }
 
+    /// Put the saved contents back, keeping them readable afterwards.
+    ///
+    /// arboard's platform notes state that on X11 and Wayland the content is
+    /// hosted by the process that last set it, so an instance dropped at the end
+    /// of this call takes the restored content with it. That is why the restore
+    /// hands the instance to the process-wide hold rather than letting it fall
+    /// out of scope.
     pub fn restore(self) {
-        if let Ok(mut cb) = arboard::Clipboard::new() {
-            match self {
-                Self::Text(text) => {
-                    let _ = cb.set_text(text);
-                }
-                Self::Image(image) => {
-                    let _ = cb.set_image(image);
-                }
-                Self::Empty => {}
-            }
+        if matches!(self, Self::Empty) {
+            return;
         }
+        let Ok(mut clipboard) = arboard::Clipboard::new() else {
+            return;
+        };
+        let restored = match self {
+            Self::Text(text) => clipboard.set_text(text),
+            Self::Image(image) => clipboard.set_image(image),
+            Self::Empty => return,
+        };
+        if restored.is_err() {
+            return;
+        }
+        hold_clipboard(clipboard);
+    }
+}
+
+/// A slot that holds at most one value and hands back the one it displaced.
+///
+/// X11 and Wayland give clipboard content to a single owning process, so the
+/// rule this enforces is the platform's own. It is generic and free of any
+/// clipboard call so the rule can be tested without a display. Only Linux and
+/// the tests use it, because everywhere else the operating system owns the
+/// content once it is set.
+#[cfg(any(target_os = "linux", test))]
+pub struct SingleOwnerSlot<T>(std::sync::Mutex<Option<T>>);
+
+#[cfg(any(target_os = "linux", test))]
+impl<T> SingleOwnerSlot<T> {
+    pub const fn new() -> Self {
+        Self(std::sync::Mutex::new(None))
+    }
+
+    /// Take `value` as the held one, returning whatever it displaced.
+    pub fn hold(&self, value: T) -> Option<T> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .replace(value)
+    }
+
+    /// Give up the held value and hand it back.
+    pub fn release(&self) -> Option<T> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+    }
+
+    pub fn is_held(&self) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_some()
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+impl<T> Default for SingleOwnerSlot<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(target_os = "linux")]
+static CLIPBOARD_HOLD: SingleOwnerSlot<arboard::Clipboard> = SingleOwnerSlot::new();
+
+/// Keep `clipboard` as the content this process hosts.
+///
+/// A no-op off Linux, where the operating system owns the content once it is
+/// set and the instance can be dropped immediately.
+pub fn hold_clipboard(clipboard: arboard::Clipboard) {
+    #[cfg(target_os = "linux")]
+    {
+        CLIPBOARD_HOLD.hold(clipboard);
+    }
+    #[cfg(not(target_os = "linux"))]
+    drop(clipboard);
+}
+
+/// Stop hosting the held content, so a restore can take over the slot.
+pub fn release_clipboard_hold() {
+    #[cfg(target_os = "linux")]
+    {
+        CLIPBOARD_HOLD.release();
+    }
+}
+
+/// The clipboard value a paste burst restores, shared by every platform.
+///
+/// Each paste path saved whatever the clipboard held when it started and put it
+/// back 800 ms later, from its own thread. Two pastes inside that window lost
+/// the user's clipboard: the second paste saved the first paste's text, so the
+/// first thread put the original back too early and the second thread then put
+/// the first paste's text back after it. The clipboard ended up holding text
+/// nobody had copied.
+///
+/// A burst now shares one saved value and one generation. The first paste to
+/// start saves the clipboard; later pastes reuse that saved value and take a
+/// newer generation, and only the newest generation may restore. The value that
+/// goes back is what the clipboard held before the burst began.
+pub struct ClipboardRestoreSlot {
+    inner: std::sync::Mutex<ClipboardRestoreState>,
+}
+
+#[derive(Default)]
+struct ClipboardRestoreState {
+    generation: u64,
+    saved: Option<SavedClipboard>,
+}
+
+impl ClipboardRestoreSlot {
+    pub const fn new() -> Self {
+        Self {
+            inner: std::sync::Mutex::new(ClipboardRestoreState {
+                generation: 0,
+                saved: None,
+            }),
+        }
+    }
+
+    /// Join the current burst, or start one, and return this paste's generation.
+    ///
+    /// `read_current` runs only when no restore is pending, so a paste inside a
+    /// burst never records paste text as the value to restore.
+    pub fn begin(&self, read_current: impl FnOnce() -> SavedClipboard) -> u64 {
+        let mut state = self.lock();
+        let saved = state.saved.take().unwrap_or_else(read_current);
+        state.generation += 1;
+        state.saved = Some(saved);
+        state.generation
+    }
+
+    /// Take the saved value when this paste is still the newest in its burst.
+    pub fn take_if_current(&self, generation: u64) -> Option<SavedClipboard> {
+        let mut state = self.lock();
+        if state.generation != generation {
+            return None;
+        }
+        state.saved.take()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, ClipboardRestoreState> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+impl Default for ClipboardRestoreSlot {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+pub static CLIPBOARD_RESTORE: ClipboardRestoreSlot = ClipboardRestoreSlot::new();
+
+#[cfg(test)]
+mod clipboard_restore_slot_tests {
+    use super::{ClipboardRestoreSlot, SavedClipboard};
+
+    fn text(value: &str) -> SavedClipboard {
+        SavedClipboard::Text(value.to_string())
+    }
+
+    fn saved(slot: &ClipboardRestoreSlot, generation: u64) -> Option<String> {
+        match slot.take_if_current(generation) {
+            Some(SavedClipboard::Text(value)) => Some(value),
+            Some(_) => panic!("expected text"),
+            None => None,
+        }
+    }
+
+    #[test]
+    fn a_paste_inside_a_burst_keeps_the_value_saved_before_it() {
+        let slot = ClipboardRestoreSlot::new();
+        let first = slot.begin(|| text("original"));
+        let second = slot.begin(|| text("first paste"));
+        assert_ne!(first, second);
+        assert_eq!(
+            saved(&slot, first),
+            None,
+            "the superseded paste restores nothing"
+        );
+        assert_eq!(saved(&slot, second), Some("original".to_string()));
+    }
+
+    #[test]
+    fn the_newest_paste_restores_once() {
+        let slot = ClipboardRestoreSlot::new();
+        let generation = slot.begin(|| text("original"));
+        assert_eq!(saved(&slot, generation), Some("original".to_string()));
+        assert_eq!(saved(&slot, generation), None);
+    }
+
+    #[test]
+    fn a_finished_burst_starts_a_fresh_one() {
+        let slot = ClipboardRestoreSlot::new();
+        let first = slot.begin(|| text("original"));
+        assert_eq!(saved(&slot, first), Some("original".to_string()));
+        let second = slot.begin(|| text("copied since"));
+        assert_eq!(saved(&slot, second), Some("copied since".to_string()));
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn an_unknown_generation_never_restores() {
+        let slot = ClipboardRestoreSlot::new();
+        let generation = slot.begin(|| text("original"));
+        assert_eq!(saved(&slot, generation + 1), None);
+        assert_eq!(saved(&slot, generation), Some("original".to_string()));
+    }
+}
+
+#[cfg(test)]
+mod single_owner_slot_tests {
+    use super::SingleOwnerSlot;
+
+    #[test]
+    fn a_second_hold_displaces_the_first() {
+        let slot = SingleOwnerSlot::new();
+        assert_eq!(slot.hold("first"), None);
+        assert_eq!(slot.hold("second"), Some("first"));
+        assert!(slot.is_held());
+    }
+
+    #[test]
+    fn a_release_hands_the_value_back_once() {
+        let slot = SingleOwnerSlot::new();
+        slot.hold("held");
+        assert_eq!(slot.release(), Some("held"));
+        assert!(!slot.is_held());
+        assert_eq!(slot.release(), None);
+    }
+
+    #[test]
+    fn concurrent_holds_leave_exactly_one_owner() {
+        let slot = SingleOwnerSlot::new();
+        std::thread::scope(|scope| {
+            for index in 0..8 {
+                let slot = &slot;
+                scope.spawn(move || slot.hold(index));
+            }
+        });
+        assert!(slot.is_held());
+        assert!(slot.release().is_some());
+        assert!(!slot.is_held());
     }
 }
 

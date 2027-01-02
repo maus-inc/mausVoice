@@ -9,34 +9,8 @@ declare module "@mui/material/styles" {
     enabled: true;
   }
 
-  interface Palette {
-    goldBg: string;
-    goldFg: string;
-    shadow: string;
-    chrome: string;
-    chromeHover: string;
-    chromeActive: string;
-    onChrome: string;
-
-    level0: string;
-    level1: string;
-    level2: string;
-    level3: string;
-  }
-  interface PaletteOptions {
-    goldBg?: string;
-    goldFg?: string;
-    shadow?: string;
-    chrome?: string;
-    chromeHover?: string;
-    chromeActive?: string;
-    onChrome?: string;
-
-    level0?: string;
-    level1?: string;
-    level2?: string;
-    level3?: string;
-  }
+  interface Palette extends ProductPalette {}
+  interface PaletteOptions extends Partial<ProductPalette> {}
 }
 
 declare module "@mui/material/Button" {
@@ -81,6 +55,49 @@ declare module "@mui/material/styles" {
 
   /* eslint-disable @typescript-eslint/no-empty-object-type */
   interface TypographyVariantsOptions extends TypographyVariants {}
+
+  /**
+   * The product palette's own entries, declared once.
+   *
+   * `Palette` requires them; `PaletteOptions` makes the same set optional, so a
+   * partial palette (a preview demo, a test that stubs one colour) still type
+   * checks. Deriving both from one shape means a new entry cannot be added to
+   * one interface and forgotten in the other, which is how `chromeRgb` would
+   * have been missed, and it keeps the two lists from drifting into a
+   * duplication finding.
+   */
+  interface ProductPalette {
+    goldBg: string;
+    goldFg: string;
+    shadow: string;
+    chrome: string;
+    /**
+     * The chrome accent's own `r, g, b` channel triple, for the places that
+     * need an alpha wash the engine can parse (`rgba()`); WebKitGTK drops
+     * `color-mix()` inside `box-shadow`, so a slider halo built that way was
+     * invisible on Linux.
+     */
+    chromeRgb: string;
+    chromeHover: string;
+    chromeActive: string;
+    onChrome: string;
+
+    level0: string;
+    level1: string;
+    level2: string;
+    level3: string;
+
+    /**
+     * The paint every floating hint wears: tooltips, coach marks and the
+     * slider's value bubble. It is a token rather than a computed pair because
+     * the two schemes need opposite answers. A light card is the lightest
+     * surface the ladder has, so a hint there can only read as above by
+     * inverting to ink. In the dark scheme an inverted chip becomes the
+     * brightest object on screen, so the hint climbs to `level3` instead.
+     */
+    tooltipBg: string;
+    tooltipFg: string;
+  }
 }
 
 declare module "@mui/material/Typography" {

@@ -132,6 +132,7 @@ describe("ChatMessageBubble context menu", () => {
   it("opens a context menu with Copy and Edit for a non-empty user message", async () => {
     const menu = await openMenu();
     expect(menu).not.toBeNull();
+    expect(menu?.getAttribute("aria-label")).toBe("Context menu");
     const labels = menuLabels(menu);
     expect(labels).toEqual(["Copy message", "Edit and resend"]);
   });
@@ -218,6 +219,8 @@ describe("ChatMessageBubble edit and resend", () => {
       );
       await Promise.resolve();
     });
+    const contextMenu = document.querySelector<HTMLElement>('[role="menu"]');
+    expect(contextMenu?.getAttribute("aria-label")).toBe("Context menu");
     const editItem = Array.from(
       document.querySelectorAll('[role="menuitem"]'),
     ).find((el) => el.textContent === "Edit and resend") as

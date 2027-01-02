@@ -159,6 +159,8 @@ test("architecture detects a cyclic fixture", (t) => {
 //
 // The base moved the transcription preference types out of `utils/user.utils.ts`
 // and broke eleven cycles through that module, so their entries are gone. The
+// same move broke the two cycles that ran through `keyboard.utils.ts` and
+// `feature.utils.ts`, so those entries were removed here too. The
 // same move exposed six routes through `tools/paste.tool.ts` and
 // `actions/pending-paste-review.actions.ts`, which close back through
 // `actions/chat.actions.ts`. They are recorded here rather than broken in this
@@ -172,8 +174,6 @@ test("architecture detects a cyclic fixture", (t) => {
 // removed by moving `invokeStopRecording` onto the session module.
 const INHERITED_CYCLES = [
   "apps/desktop/src/actions/chat.actions.ts -> apps/desktop/src/agents/index.ts -> apps/desktop/src/agents/run-agent.ts",
-  "apps/desktop/src/utils/feature.utils.ts -> apps/desktop/src/utils/user.utils.ts -> apps/desktop/src/utils/keyboard.utils.ts",
-  "apps/desktop/src/utils/keyboard.utils.ts -> apps/desktop/src/utils/user.utils.ts",
 ];
 
 const cycleSignature = ({ files }) => files.join(" -> ");

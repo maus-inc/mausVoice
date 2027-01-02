@@ -164,6 +164,21 @@ describe("RestoreBackupDialog", () => {
     });
   };
 
+  it("provides a named keyboard-focusable scroll region", () => {
+    openDialog();
+    render();
+    const dialog = document.querySelector('[role="dialog"]')!;
+    const region = dialog.querySelector<HTMLElement>('[role="region"]')!;
+    expect(region.tabIndex).toBe(0);
+    const labelId = region.getAttribute("aria-labelledby");
+    expect(labelId).toBe(dialog.getAttribute("aria-labelledby"));
+    expect(document.getElementById(labelId!)?.textContent).toBe(
+      "Restore from a backup",
+    );
+    act(() => region.focus());
+    expect(document.activeElement).toBe(region);
+  });
+
   it("hides the Edge reveal control on the archive password field", async () => {
     mocks.invoke.mockImplementation((command: string) => {
       if (command === "backup_pick_archive") {
@@ -204,6 +219,12 @@ describe("RestoreBackupDialog", () => {
     openDialog();
     render();
     await chooseArchiveAndInspect();
+
+    const region = document.querySelector('[role="region"]')!;
+    const confirmation = region.querySelector<HTMLInputElement>(
+      'input[aria-label="Confirmation phrase"]',
+    );
+    expect(confirmation).not.toBeNull();
 
     expect(
       [...document.querySelectorAll("section h4")].map(

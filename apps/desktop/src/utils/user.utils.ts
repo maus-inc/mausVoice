@@ -22,7 +22,7 @@ import type { AppState } from "../state/app.state";
 import { applyAiPreferences } from "./ai.utils";
 import { apiKeyNeedsReentry, isApiKeyUsable } from "./api-key.utils";
 import { registerUsers } from "./app.utils";
-import { getAdditionalLanguageEntries } from "./keyboard.utils";
+import { getAdditionalLanguageEntries } from "./additional-language-hotkeys";
 import {
   AUTO_LANGUAGE,
   coerceToDictationLanguage,

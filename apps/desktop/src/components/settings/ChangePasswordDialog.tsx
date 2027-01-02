@@ -1,4 +1,5 @@
 import {
+  Alert,
   Button,
   Dialog,
   DialogActions,
@@ -6,18 +7,32 @@ import {
   DialogTitle,
   Typography,
 } from "@mui/material";
-import { useRef, useState } from "react";
-import { FormattedMessage } from "react-intl";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { FormattedMessage, useIntl } from "react-intl";
 import { showErrorSnackbar } from "../../actions/app.actions";
 import { getAuthRepo } from "../../repos";
 import { getAppState, produceAppState, useAppStore } from "../../store";
 import { BusyButtonLabel } from "../common/BusyButtonLabel";
+import { revealFeedback } from "./reveal-feedback";
 
-export const ChangePasswordDialog = () => {
-  const open = useAppStore((state) => state.settings.changePasswordDialogOpen);
-  const userEmail = useAppStore((state) => state.auth?.email);
+const usePasswordResetRequest = (open: boolean) => {
+  const intl = useIntl();
   const [isSending, setIsSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
   const inFlightRef = useRef(false);
+  const session = useRef(0);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    session.current += 1;
+  }, [open]);
+  useEffect(() => {
+    if (!open) setSendError(null);
+  }, [open]);
+  useLayoutEffect(() => {
+    if (sendError) revealFeedback(contentRef.current, errorRef.current);
+  }, [sendError]);
 
   const handleClose = () => {
     if (inFlightRef.current) return;
@@ -31,24 +46,65 @@ export const ChangePasswordDialog = () => {
     const state = getAppState();
     const currentEmail = state.auth?.email;
     if (!currentEmail) {
-      showErrorSnackbar("No user email found");
+      setSendError(
+        intl.formatMessage({
+          defaultMessage: "No email address is available for this account.",
+        }),
+      );
       return;
     }
 
     inFlightRef.current = true;
+    const requestSession = session.current;
+    setSendError(null);
     setIsSending(true);
     try {
       await getAuthRepo().sendPasswordResetRequest(currentEmail);
-      produceAppState((draft) => {
-        draft.settings.changePasswordDialogOpen = false;
-      });
+      if (session.current === requestSession) {
+        produceAppState((draft) => {
+          draft.settings.changePasswordDialogOpen = false;
+        });
+      }
     } catch (error) {
-      showErrorSnackbar(`Error sending password reset email: ${error}`);
+      console.error("Password reset request failed", error);
+      const message = intl.formatMessage({
+        defaultMessage: "Could not send the password reset email. Try again.",
+      });
+      if (
+        session.current === requestSession &&
+        getAppState().settings.changePasswordDialogOpen
+      ) {
+        setSendError(message);
+      } else {
+        showErrorSnackbar(message);
+      }
     } finally {
       inFlightRef.current = false;
       setIsSending(false);
     }
   };
+
+  return {
+    isSending,
+    sendError,
+    contentRef,
+    errorRef,
+    handleClose,
+    handleSubmit,
+  };
+};
+
+export const ChangePasswordDialog = () => {
+  const open = useAppStore((state) => state.settings.changePasswordDialogOpen);
+  const userEmail = useAppStore((state) => state.auth?.email);
+  const {
+    isSending,
+    sendError,
+    contentRef,
+    errorRef,
+    handleClose,
+    handleSubmit,
+  } = usePasswordResetRequest(open);
 
   return (
     <Dialog
@@ -57,18 +113,22 @@ export const ChangePasswordDialog = () => {
       fullWidth
       maxWidth="sm"
     >
+      {/* DialogTitle already sets the title role's type; a nested h6 rendered
+          the same words a step smaller than every other dialog heading. */}
       <DialogTitle>
-        <Typography
-          variant="h6"
-          component="div"
-          sx={{
-            fontWeight: 600,
-          }}
-        >
-          <FormattedMessage defaultMessage="Change password" />
-        </Typography>
+        <FormattedMessage defaultMessage="Change password" />
       </DialogTitle>
-      <DialogContent>
+      <DialogContent ref={contentRef}>
+        {sendError && (
+          <Alert
+            ref={errorRef}
+            severity="error"
+            variant="outlined"
+            sx={{ mb: 2, boxShadow: "none", overflowWrap: "anywhere" }}
+          >
+            {sendError}
+          </Alert>
+        )}
         <Typography variant="body1" component="div" sx={{ mb: 2 }}>
           <FormattedMessage defaultMessage="We'll send a password reset link to your email address. Click the link in the email to create a new password." />
         </Typography>
@@ -88,8 +148,16 @@ export const ChangePasswordDialog = () => {
         <Button
           onClick={() => void handleSubmit()}
           variant="contained"
-          disabled={isSending}
-          aria-busy={isSending}
+          aria-disabled={isSending || undefined}
+          aria-busy={isSending || undefined}
+          sx={{
+            '&[aria-disabled="true"]': {
+              color: "action.disabled",
+              backgroundColor: "action.disabledBackground",
+              boxShadow: "none",
+              pointerEvents: "none",
+            },
+          }}
         >
           {isSending ? (
             <BusyButtonLabel>

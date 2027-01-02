@@ -876,6 +876,7 @@ export const TitleBar = () => {
     <>
       <WindowResizeHandles disabled={maximized} />
       <Box
+        component="header"
         data-focused={focused}
         ref={containerRef}
         sx={titleBarSx(dark, chrome, compact)}

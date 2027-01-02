@@ -19,9 +19,14 @@ import { getMyUserPreferences } from "../../utils/user.utils";
  * actions back to the auto-learn proposal.
  */
 export const EditWatchSideEffects = () => {
-  const enabled = useAppStore(
-    (state) => getMyUserPreferences(state)?.autoLearnFromEditsEnabled ?? false,
-  );
+  const enabled = useAppStore((state) => {
+    const preferences = getMyUserPreferences(state);
+    return (
+      (preferences?.autoLearnFromEditsEnabled ?? false) &&
+      !(preferences?.incognitoModeEnabled ?? false) &&
+      !state.local.ephemeralSessionActive
+    );
+  });
   const proposal = useAppStore((state) => state.autoLearn.proposal);
   // Read through a ref so the effect below keeps depending on `enabled` alone. Adding
   // `proposal` to its deps would re-run `endEditWatch` every time a proposal is cleared.

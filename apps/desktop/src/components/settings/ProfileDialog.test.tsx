@@ -61,7 +61,7 @@ describe("ProfileDialog", () => {
   let dialogOpener: HTMLButtonElement | null = null;
   let root: Root;
 
-  const render = () =>
+  const render = () => {
     act(() => {
       root.render(
         createElement(
@@ -71,6 +71,16 @@ describe("ProfileDialog", () => {
         ),
       );
     });
+    assertDialogName();
+  };
+  const assertDialogName = () => {
+    const currentDialog =
+      document.querySelector<HTMLElement>('[role="dialog"]');
+    if (!currentDialog) return;
+    const titleId = currentDialog.getAttribute("aria-labelledby");
+    expect(titleId).toBeTruthy();
+    expect(document.getElementById(titleId!)?.textContent).toBe("Edit profile");
+  };
 
   const dialog = () =>
     document.querySelector<HTMLElement>('[role="dialog"]') ?? null;
@@ -184,11 +194,29 @@ describe("ProfileDialog", () => {
   it("lets the decorative camera badge pass pointer events to the photo button", () => {
     open();
     const button = requireElement(
-      document.querySelector('[aria-label="Change profile photo"]'),
+      document.querySelector('[aria-label="Change photo"]'),
       "photo button",
     );
     const badge = requireElement(button.nextElementSibling, "camera badge");
     expect(getComputedStyle(badge).pointerEvents).toBe("none");
+  });
+
+  it("gives the photo circle and the change button one name", () => {
+    open();
+    const circle = requireElement(
+      document.querySelector('button[aria-label="Change photo"]'),
+      "photo circle",
+    );
+    const textButton = [...document.querySelectorAll("button")].filter(
+      (node) => node.textContent?.trim() === "Change photo",
+    );
+    expect(textButton).toHaveLength(1);
+    expect(circle.getAttribute("aria-label")).toBe(
+      textButton[0].textContent?.trim(),
+    );
+    expect(
+      document.querySelector('[aria-label="Change profile photo"]'),
+    ).toBeNull();
   });
 
   it("lets the content shrink inside the form while keeping actions in it", () => {

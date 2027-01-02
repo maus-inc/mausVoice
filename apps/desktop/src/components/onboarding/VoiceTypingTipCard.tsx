@@ -26,7 +26,11 @@ import { tipActionButtonSx } from "./TipCard";
  * which identify static onboarding tips) and never steals keyboard focus when
  * mounting or revealing the delayed "No thanks" action.
  */
-export const VoiceTypingTipCard = () => {
+export const VoiceTypingTipCard = ({
+  scrollable = false,
+}: {
+  scrollable?: boolean;
+}) => {
   const intl = useIntl();
   const reduced = useReducedMotion();
   const prompt = useAppStore((state) => state.voiceTypingTipPrompt);
@@ -103,13 +107,17 @@ export const VoiceTypingTipCard = () => {
           }
           data-voice-typing-tip="true"
           role="region"
+          tabIndex={scrollable ? 0 : undefined}
           aria-label={intl.formatMessage({
             defaultMessage: "Voice typing tip",
           })}
           onKeyDown={handleKeyDown}
           sx={(cardTheme) => ({
             width: VOICE_TYPING_TIP_CARD_WIDTH_PX,
-            maxWidth: "calc(100vw - 32px)",
+            pointerEvents: "auto",
+            maxWidth: "100%",
+            minHeight: 0,
+            ...(scrollable && { maxHeight: "100%", overflowY: "auto" }),
             borderRadius: `${cardTheme.shape.borderRadius}px`,
             px: 2,
             py: 1.75,

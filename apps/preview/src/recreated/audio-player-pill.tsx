@@ -7,7 +7,7 @@
  * components/transcriptions/AudioPlayerPill.tsx + utils/audio-playback.utils,
  * while reusing the real AudioPlaybackButton (MetalChrome circle + springPop)
  * and AudioWaveformBars (GPU-composited translateX progress veil + reduced-motion):
- *  radius 999 · 1px divider border · level1 · px1 py0.25 gap1 · flex 0 1 236px ·
+ *  radius OVERLAY_RADIUS.pill · 1px divider border · level1 · px1 py0.25 gap1 · flex 0 1 236px ·
  *  minWidth 0 · maxWidth 236 (centered in card top row between time + Options) ·
  *  IconButton p0.5 · body2 secondary tnum duration minWidth 42 ·
  *  bars: width clamp 2–3, gap 2, count 24–120 (default 58),
@@ -34,6 +34,7 @@ import { Box, Typography } from "@mui/material";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { useSpecValue } from "../lib/spec-store";
+import { OVERLAY_RADIUS } from "@desktop/styles/overlay";
 
 const seededOutline = (seed: string, count: number): number[] => {
   let h = 2166136261;
@@ -177,7 +178,7 @@ export const AudioPlayerPillPreview = ({
       sx={{
         display: "flex",
         alignItems: "center",
-        borderRadius: 999,
+        borderRadius: OVERLAY_RADIUS.pill,
         border: (theme) => `1px solid ${theme.palette.divider}`,
         backgroundColor: (theme) => theme.vars?.palette.level1,
         px: 1,

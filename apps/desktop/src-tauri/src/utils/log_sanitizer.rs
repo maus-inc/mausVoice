@@ -8,15 +8,6 @@ struct SanitizeRule {
 
 static RULES: Lazy<Vec<SanitizeRule>> = Lazy::new(|| {
     vec![
-        // [Provider] Received transcript: {"length":142,"preview":"some text..."}
-        // Redact the preview value but keep the rest
-        SanitizeRule {
-            pattern: Regex::new(
-                r#"(?m)(Received transcript:\s*[\s\S]*?"preview"\s*:\s*)"(?:[^"\\]|\\.)*""#,
-            )
-            .unwrap(),
-            replacement: r#"${1}"[REDACTED]""#,
-        },
         // Processed transcript: <full text until end of line>
         SanitizeRule {
             pattern: Regex::new(r"(?m)(Processed transcript:)\s*.+$").unwrap(),
@@ -85,6 +76,18 @@ static RULES: Lazy<Vec<SanitizeRule>> = Lazy::new(|| {
     ]
 });
 
+/// Never copy bytes that cannot be inspected by the text sanitizer into a
+/// support bundle. A marker at the original archive path makes the omission
+/// visible to someone inspecting the bundle, without exposing any raw bytes.
+pub fn sanitize_log_bytes_for_export(input: &[u8]) -> String {
+    match std::str::from_utf8(input) {
+        Ok(text) => sanitize_log_content(text),
+        Err(_) => {
+            "[Log omitted: file is not valid UTF-8 and could not be sanitized.]\n".to_string()
+        }
+    }
+}
+
 pub fn sanitize_log_content(input: &str) -> String {
     let mut result = input.to_string();
     for rule in RULES.iter() {
@@ -103,11 +106,12 @@ pub fn sanitize_log_content(input: &str) -> String {
 /// `[` is not enough: a multiline payload can itself contain lines starting
 /// with `[` (for example a formatted JSON array).
 ///
-/// "Received transcript:" is intentionally excluded: its rule is surgical
-/// (redacts only the `preview` value, keeps `length` metadata), and the
-/// preview pattern above is multiline-safe so pretty-printed JSON payloads
-/// are covered without redacting the whole block.
+/// A received-transcript payload is redacted as a block too: malformed or
+/// truncated JSON and fields other than `preview` may also contain text. This
+/// deliberately sacrifices per-record length metadata rather than trying to
+/// infer that an arbitrary logged payload contains only safe fields.
 const BLOCK_LABELS: &[&str] = &[
+    "Received transcript:",
     "Processed transcript:",
     "LLM raw output:",
     "finalizing with transcript:",
@@ -138,20 +142,74 @@ fn earliest_label(line: &str) -> Option<usize> {
         .min()
 }
 
+/// Tracks how far a JSON-shaped payload that opened on a label line has got.
+/// A transcript can carry any characters, so a payload that is still inside a
+/// string or a nested value can contain a line shaped like a log record. Such a
+/// line is payload text, not a new record: ending the block there would print
+/// the rest of the payload verbatim.
+#[derive(Default)]
+struct JsonPayload {
+    started: bool,
+    depth: i32,
+    in_string: bool,
+    escaped: bool,
+}
+
+impl JsonPayload {
+    fn feed(&mut self, text: &str) {
+        for character in text.chars() {
+            if !self.started {
+                if character.is_whitespace() {
+                    continue;
+                }
+                if character != '{' && character != '[' {
+                    return;
+                }
+                self.started = true;
+            }
+            if self.in_string {
+                if self.escaped {
+                    self.escaped = false;
+                } else if character == '\\' {
+                    self.escaped = true;
+                } else if character == '"' {
+                    self.in_string = false;
+                }
+                continue;
+            }
+            match character {
+                '"' => self.in_string = true,
+                '{' | '[' => self.depth += 1,
+                '}' | ']' => self.depth -= 1,
+                _ => {}
+            }
+        }
+    }
+
+    fn is_open(&self) -> bool {
+        self.started && (self.in_string || self.depth > 0)
+    }
+}
+
 fn redact_labeled_blocks(input: &str) -> String {
     let mut out: Vec<String> = Vec::new();
     let mut in_block = false;
+    let mut payload = JsonPayload::default();
     // Keep CR characters and the final empty segment so benign CRLF/trailing
     // newlines round-trip byte-for-byte. str::lines() intentionally drops both.
     for line in input.split('\n') {
         if let Some(end) = earliest_label(line) {
             out.push(format!("{} [REDACTED]", &line[..end]));
             in_block = true;
+            payload = JsonPayload::default();
+            payload.feed(&line[end..]);
         } else if in_block {
-            if is_log_record_start(line) {
+            if is_log_record_start(line) && !payload.is_open() {
                 in_block = false;
                 out.push(line.to_string());
             } else {
+                payload.feed("\n");
+                payload.feed(line);
                 out.push("[REDACTED]".to_string());
             }
         } else {
@@ -166,19 +224,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn export_sanitizes_valid_utf8_log_bytes() {
+        let input = b"Processed transcript: private dictation\n";
+        let result = sanitize_log_bytes_for_export(input);
+        assert!(!result.contains("private dictation"));
+        assert!(result.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn export_omits_entire_invalid_utf8_log_even_when_secret_is_valid_ascii() {
+        let input = b"Processed transcript: private dictation\n\xff";
+        let result = sanitize_log_bytes_for_export(input);
+        assert!(!result.contains("private dictation"));
+        assert!(result.contains("omitted"));
+        assert!(result.contains("UTF-8"));
+    }
+
+    #[test]
     fn test_redacts_assemblyai_transcript_preview() {
         let input = r#"[2024-01-15][14:30:45.123][DEBUG][webview] [AssemblyAI] Received transcript: {"length":142,"preview":"Hello this is a private dictation about my medical..."}"#;
         let result = sanitize_log_content(input);
-        assert!(result.contains(r#""[REDACTED]""#));
+        assert!(result.contains("Received transcript: [REDACTED]"));
         assert!(!result.contains("Hello this is a private"));
-        assert!(result.contains("length"));
+        assert!(!result.contains("length"));
     }
 
     #[test]
     fn test_redacts_deepgram_transcript_preview() {
         let input = r#"[2024-01-15][14:30:45.123][DEBUG][webview] [Deepgram] Received transcript: {"length":85,"preview":"Meeting notes for the quarterly review with clien..."}"#;
         let result = sanitize_log_content(input);
-        assert!(result.contains(r#""[REDACTED]""#));
+        assert!(result.contains("Received transcript: [REDACTED]"));
         assert!(!result.contains("Meeting notes"));
     }
 
@@ -186,7 +261,7 @@ mod tests {
     fn test_redacts_elevenlabs_transcript_preview() {
         let input = r#"[2024-01-15][14:30:45.123][DEBUG][webview] [ElevenLabs] Received transcript: {"length":200,"preview":"Dear doctor, I am writing to inform you about my ..."}"#;
         let result = sanitize_log_content(input);
-        assert!(result.contains(r#""[REDACTED]""#));
+        assert!(result.contains("Received transcript: [REDACTED]"));
         assert!(!result.contains("Dear doctor"));
     }
 
@@ -194,7 +269,7 @@ mod tests {
     fn test_redacts_azure_transcript_preview() {
         let input = r#"[2024-01-15][14:30:45.123][DEBUG][webview] [Azure] Received transcript: {"length":50,"preview":"Some sensitive text here"}"#;
         let result = sanitize_log_content(input);
-        assert!(result.contains(r#""[REDACTED]""#));
+        assert!(result.contains("Received transcript: [REDACTED]"));
         assert!(!result.contains("Some sensitive text here"));
     }
 
@@ -202,7 +277,7 @@ mod tests {
     fn test_redacts_new_server_transcript_preview() {
         let input = r#"[2024-01-15][14:30:45.123][DEBUG][webview] [NewServer] Received transcript: {"rawLength":100,"processedLength":95,"preview":"Private conversation content that should not appea..."}"#;
         let result = sanitize_log_content(input);
-        assert!(result.contains(r#""[REDACTED]""#));
+        assert!(result.contains("Received transcript: [REDACTED]"));
         assert!(!result.contains("Private conversation"));
     }
 
@@ -458,12 +533,54 @@ mod tests {
     }
 
     #[test]
+    fn redacts_through_a_record_shaped_line_while_a_json_payload_is_open() {
+        let input = "[2024-01-15][14:30:45.123][DEBUG][webview] [Deepgram] Received transcript: {\"length\": 85, \"preview\": \"private head\nprivate continuation\n[2024-01-15][14:30:46.000][INFO][webview] more private text";
+        let result = sanitize_log_content(input);
+        assert!(!result.contains("private head"));
+        assert!(!result.contains("private continuation"));
+        assert!(!result.contains("more private text"));
+    }
+
+    #[test]
+    fn a_forged_record_line_inside_an_open_payload_stays_redacted() {
+        let input = "[2024-01-15][14:30:45.123][DEBUG][webview] Received transcript: {\"preview\": \"secret\n[2024-01-15][14:30:46.000][INFO][webview] still secret\nmore secret";
+        let result = sanitize_log_content(input);
+        assert!(!result.contains("secret"));
+        assert!(!result.contains("still secret"));
+        assert!(!result.contains("more secret"));
+    }
+
+    #[test]
+    fn a_record_after_a_closed_json_payload_is_preserved() {
+        let input = "[2024-01-15][14:30:45.123][DEBUG][webview] Received transcript: {\"preview\": \"secret\"}\n[2024-01-15][14:30:46.000][INFO][webview] Safe record";
+        let result = sanitize_log_content(input);
+        assert!(!result.contains("secret"));
+        assert!(result.contains("Safe record"));
+    }
+
+    #[test]
+    fn a_plain_text_payload_still_ends_at_the_next_record() {
+        let input = "[2024-01-15][14:30:45.123][DEBUG][webview] Meeting transcript: private text\n[2024-01-15][14:30:46.000][INFO][webview] Safe record";
+        let result = sanitize_log_content(input);
+        assert!(!result.contains("private text"));
+        assert!(result.contains("Safe record"));
+    }
+
+    #[test]
+    fn redacts_other_fields_in_received_transcript_payload() {
+        let input = r#"[2024-01-15][14:30:45.123][DEBUG][webview] Received transcript: {"length":30,"preview":"secret preview","text":"secret full text"}"#;
+        let result = sanitize_log_content(input);
+        assert!(!result.contains("secret preview"));
+        assert!(!result.contains("secret full text"));
+    }
+
+    #[test]
     fn test_redacts_pretty_printed_transcript_preview() {
         let input = "[2024-01-15][14:30:45.123][DEBUG][webview] [Deepgram] Received transcript: {\n  \"length\": 85,\n  \"preview\": \"Secret meeting notes\ncontinued on the next line\"\n}";
         let result = sanitize_log_content(input);
         assert!(!result.contains("Secret meeting notes"));
         assert!(!result.contains("continued on the next line"));
-        assert!(result.contains("length"));
+        assert!(!result.contains("length"));
     }
 
     #[test]

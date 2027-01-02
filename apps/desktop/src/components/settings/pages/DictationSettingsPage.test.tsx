@@ -34,6 +34,7 @@ vi.mock("../../../actions/tone.actions", () => ({
   loadTones: vi.fn(async () => {}),
 }));
 
+import { setPreferredLanguage } from "../../../actions/user.actions";
 import { INITIAL_APP_STATE } from "../../../state/app.state";
 import { setAppState } from "../../../store";
 import { ensureUiHarness } from "../../../../test/helpers/jsdom-ui-harness";
@@ -196,6 +197,46 @@ describe("DictationSettingsPage", () => {
         "alert",
       );
     }
+  });
+
+  it("names the dictation-language listbox and applies a language choice", async () => {
+    render();
+    const row = requireElement(
+      document.getElementById("setting-dictation_language"),
+      "the dictation language row",
+    );
+    const trigger = requireElement(
+      row.querySelector<HTMLElement>('[role="combobox"]'),
+      "the dictation language select",
+    );
+    expect(trigger.getAttribute("aria-label")).toBe("Dictation language");
+    act(() => {
+      trigger.dispatchEvent(
+        new MouseEvent("mousedown", { bubbles: true, button: 0 }),
+      );
+    });
+
+    const listbox = requireElement(
+      document.querySelector<HTMLElement>('[role="listbox"]'),
+      "the dictation language listbox",
+    );
+    expect(listbox.getAttribute("aria-label")).toBe("Dictation language");
+    const french = requireElement(
+      Array.from(listbox.querySelectorAll<HTMLElement>('[role="option"]')).find(
+        (option) => option.textContent?.includes("Français"),
+      ) ?? null,
+      "the French option",
+    );
+    expect(
+      (french.getAttribute("aria-label") ?? french.textContent ?? "").trim(),
+    ).not.toBe("");
+    await act(async () => {
+      french.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(setPreferredLanguage).toHaveBeenCalledWith("fr");
   });
 
   it("reveals a validation message submitted from the focused field", () => {

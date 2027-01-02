@@ -35,6 +35,10 @@ const fromLocalTerm = (term: LocalTerm): Term => ({
 export abstract class BaseTermRepo extends BaseRepo {
   abstract listTerms(): Promise<Term[]>;
   abstract createTerm(term: Term, lease?: LocalDataWriteLease): Promise<Term>;
+  abstract createTermsAtomically(
+    terms: Term[],
+    lease?: LocalDataWriteLease,
+  ): Promise<Term[]>;
   abstract updateTerm(term: Term, lease?: LocalDataWriteLease): Promise<Term>;
   abstract deleteTerm(
     termId: string,
@@ -50,26 +54,53 @@ export class LocalTermRepo extends BaseTermRepo {
 
   createTerm(term: Term, lease?: LocalDataWriteLease): Promise<Term> {
     return withLocalDataWrite(async () => {
+      const generation = await invoke<number>(
+        "get_local_data_write_generation",
+      );
       const created = await invoke<LocalTerm>("term_create", {
         term: toLocalTerm(term),
+        generation,
       });
       return fromLocalTerm(created);
     }, lease);
   }
 
+  // A rejected invocation may still have committed. Never retry blindly.
+  createTermsAtomically(
+    terms: Term[],
+    lease?: LocalDataWriteLease,
+  ): Promise<Term[]> {
+    return withLocalDataWrite(async () => {
+      const generation = await invoke<number>(
+        "get_local_data_write_generation",
+      );
+      const created = await invoke<LocalTerm[]>("term_create_batch", {
+        terms: terms.map(toLocalTerm),
+        generation,
+      });
+      return created.map(fromLocalTerm);
+    }, lease);
+  }
+
   updateTerm(term: Term, lease?: LocalDataWriteLease): Promise<Term> {
     return withLocalDataWrite(async () => {
+      const generation = await invoke<number>(
+        "get_local_data_write_generation",
+      );
       const updated = await invoke<LocalTerm>("term_update", {
         term: toLocalTerm(term),
+        generation,
       });
       return fromLocalTerm(updated);
     }, lease);
   }
 
   deleteTerm(termId: string, lease?: LocalDataWriteLease): Promise<void> {
-    return withLocalDataWrite(
-      () => invoke<void>("term_delete", { id: termId }),
-      lease,
-    );
+    return withLocalDataWrite(async () => {
+      const generation = await invoke<number>(
+        "get_local_data_write_generation",
+      );
+      return invoke<void>("term_delete", { id: termId, generation });
+    }, lease);
   }
 }

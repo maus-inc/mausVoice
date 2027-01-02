@@ -1,6 +1,12 @@
 import { Tooltip, Typography } from "@mui/material";
 import { Box, type SxProps } from "@mui/system";
 import { forwardRef, useEffect, useRef, useState } from "react";
+import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
+
+const toSxArray = (sx: SxProps | undefined) => {
+  if (sx == null) return [];
+  return Array.isArray(sx) ? sx : [sx];
+};
 
 type OverflowTypographyProps = Omit<
   React.ComponentProps<typeof Typography>,
@@ -8,15 +14,29 @@ type OverflowTypographyProps = Omit<
 > & {
   maxRows?: number;
   sx?: SxProps;
+  /** A containing action owns keyboard focus; do not nest a tab stop. */
+  parentFocus?: boolean;
 };
 
 export const OverflowTypography = forwardRef<
   HTMLDivElement,
   OverflowTypographyProps
->(({ maxRows = 1, sx, ...rest }, ref) => {
+>(({ maxRows = 1, sx, parentFocus, ...rest }, ref) => {
+  const triggerRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const textRef = useRef<HTMLDivElement>(null);
   const [isOverflow, setIsOverflow] = useState(false);
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    if (parentFocus !== undefined) setOpen(parentFocus && isOverflow);
+  }, [parentFocus, isOverflow]);
+
+  // Overflow ending closes the tooltip. Without this the stale open state
+  // reopens it on the next layout change, with no hover to explain it.
+  useEffect(() => {
+    if (!isOverflow) setOpen(false);
+  }, [isOverflow]);
 
   const getOverflow = () => {
     if (!containerRef.current || !textRef.current) return false;
@@ -64,10 +84,32 @@ export const OverflowTypography = forwardRef<
   return (
     <Tooltip
       title={isOverflow ? rest.children : undefined}
-      disableInteractive={true}
+      open={open && isOverflow}
+      onOpen={() => setOpen(true)}
+      onClose={(event) => {
+        if (
+          event.type === "mouseleave" &&
+          (parentFocus || document.activeElement === triggerRef.current)
+        )
+          return;
+        setOpen(false);
+      }}
       {...rest}
     >
-      <Box sx={sx}>
+      <Box
+        ref={triggerRef}
+        tabIndex={isOverflow && parentFocus === undefined ? 0 : undefined}
+        sx={[
+          ...toSxArray(sx),
+          {
+            "&:focus-visible": {
+              outline: `${FOCUS_OUTLINE_WIDTH} solid`,
+              outlineColor: "primary.main",
+              outlineOffset: -2,
+            },
+          },
+        ]}
+      >
         <Box
           sx={{
             overflow: "hidden",

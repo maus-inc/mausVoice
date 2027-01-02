@@ -55,10 +55,12 @@ const CONFIRMATION_PHRASE = "delete";
 const DELETION_FAILED =
   "An error occurred while attempting to delete your account. Please try again later.";
 const DELETED_BUT_LEFT_BEHIND =
-  "Your account was deleted, but local cleanup is incomplete. Retry to finish clearing this device.";
+  "Deletion was not confirmed. Some local data may already have been removed. Local cleanup is incomplete.";
 
 const snackbarMessages = () =>
   mocks.showSnackbar.mock.calls.map(([message]) => String(message));
+
+const inlineError = () => document.querySelector('[role="alert"]')?.textContent;
 
 /**
  * Deleting the account is two promises: the profile goes, and this device stops
@@ -166,6 +168,81 @@ describe("DeleteAccountDialog", () => {
     container.remove();
   });
 
+  it("keeps the pending deletion action focused while blocking duplicates and dismissal", async () => {
+    let reject!: (error: Error) => void;
+    mocks.deleteMyAccount.mockImplementationOnce(
+      () =>
+        new Promise((_, fail) => {
+          reject = fail;
+        }),
+    );
+    render();
+    typeConfirmation(CONFIRMATION_PHRASE);
+    const button = requireElement(confirmButton(), "the delete button");
+    act(() => {
+      button.focus();
+      button.click();
+    });
+    await vi.waitFor(() =>
+      expect(mocks.deleteMyAccount).toHaveBeenCalledTimes(1),
+    );
+    expect(document.activeElement).toBe(button);
+    expect(button.disabled).toBe(false);
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(button.getAttribute("aria-busy")).toBe("true");
+    act(() => {
+      button.click();
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    });
+    expect(mocks.deleteMyAccount).toHaveBeenCalledTimes(1);
+    expect(getAppState().settings.deleteAccountDialog).toBe(true);
+    await act(async () => reject(new Error("synthetic deletion failure")));
+    expect(button.getAttribute("aria-disabled")).toBeNull();
+    expect(button.disabled).toBe(false);
+  });
+
+  it("reports an old failure globally rather than in a reopened dialog", async () => {
+    let reject!: (error: Error) => void;
+    mocks.deleteMyAccount.mockImplementationOnce(
+      () =>
+        new Promise((_, fail) => {
+          reject = fail;
+        }),
+    );
+    render();
+    typeConfirmation(CONFIRMATION_PHRASE);
+    act(() => confirmButton()?.click());
+    await vi.waitFor(() =>
+      expect(mocks.deleteMyAccount).toHaveBeenCalledTimes(1),
+    );
+    act(() =>
+      produceAppState((draft) => {
+        draft.settings.deleteAccountDialog = false;
+      }),
+    );
+    act(() =>
+      produceAppState((draft) => {
+        draft.settings.deleteAccountDialog = true;
+      }),
+    );
+    await act(async () => reject(new Error("synthetic old failure")));
+    expect(inlineError()).toBeUndefined();
+    expect(snackbarMessages()).toEqual([DELETION_FAILED]);
+    expect(getAppState().settings.deleteAccountDialog).toBe(true);
+  });
+
+  it("provides a named keyboard-scrollable region for the consequences and errors", () => {
+    render();
+    const region = document.querySelector('[role="region"]');
+    expect(region?.getAttribute("tabindex")).toBe("0");
+    const titleId = region?.getAttribute("aria-labelledby");
+    expect(titleId && document.getElementById(titleId)?.textContent).toBe(
+      "Delete account",
+    );
+  });
+
   it("starts only one deletion for two activations and permits retry after failure", async () => {
     let reject!: (error: Error) => void;
     mocks.deleteMyAccount.mockImplementationOnce(
@@ -217,8 +294,8 @@ describe("DeleteAccountDialog", () => {
     await submit();
 
     expect(mocks.deleteMyAccount).toHaveBeenCalled();
-    expect(snackbarMessages()).toEqual([DELETED_BUT_LEFT_BEHIND]);
-    expect(snackbarMessages()).not.toContain(DELETION_FAILED);
+    expect(inlineError()).toBe(DELETED_BUT_LEFT_BEHIND);
+    expect(snackbarMessages()).toEqual([]);
     // The clear gate stays closed and the dialog permits retry before sign-out.
     expect(mocks.signOut).not.toHaveBeenCalled();
     expect(getAppState().settings.deleteAccountDialog).toBe(true);
@@ -230,7 +307,8 @@ describe("DeleteAccountDialog", () => {
     render();
     await submit();
 
-    expect(snackbarMessages()).toEqual([DELETION_FAILED]);
+    expect(inlineError()).toBe(DELETION_FAILED);
+    expect(snackbarMessages()).toEqual([]);
     expect(getAppState().settings.deleteAccountDialog).toBe(true);
     expect(getAppState().local.profileImageByUserId).toEqual({
       "user-1": "data:image/png;base64,AAAA",
@@ -255,9 +333,10 @@ describe("DeleteAccountDialog", () => {
       expect(commands).toContain("clear_local_data");
       expect(commands.includes("complete_local_data_clear")).toBe(released);
       expect(getAppState().local.profileImageByUserId).toEqual({});
-      expect(snackbarMessages()).toEqual(
-        released ? [] : [DELETED_BUT_LEFT_BEHIND],
+      expect(inlineError()).toBe(
+        released ? undefined : DELETED_BUT_LEFT_BEHIND,
       );
+      expect(snackbarMessages()).toEqual([]);
       expect(getAppState().settings.deleteAccountDialog).toBe(!released);
       expect(mocks.deleteMyAccount).toHaveBeenCalledTimes(1);
     },

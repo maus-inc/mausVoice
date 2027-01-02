@@ -115,3 +115,51 @@ it("shows a localized setup failure instead of the native error", async () => {
   act(() => root.unmount());
   container.remove();
 });
+
+it("focuses the permission explanation and cancel does not start native setup", async () => {
+  mocks.run.mockReset();
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    act(() =>
+      root.render(
+        createElement(
+          IntlProvider,
+          { locale: "en", messages: en },
+          createElement(SystemSettingsPage),
+        ),
+      ),
+    );
+    const setup = Array.from(container.querySelectorAll("button")).find(
+      (button) => button.textContent?.includes("Configure input permissions"),
+    )!;
+    act(() => {
+      setup.focus();
+      setup.click();
+    });
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const region = dialog.querySelector<HTMLElement>('[role="region"]')!;
+    expect(region.getAttribute("aria-labelledby")).toBe(
+      dialog.getAttribute("aria-labelledby"),
+    );
+    expect(region.getAttribute("aria-describedby")).toBe(
+      dialog.getAttribute("aria-describedby"),
+    );
+    expect(region.textContent).toContain("administrator privileges (UAC)");
+    expect(region.tabIndex).toBe(0);
+    expect(mocks.run).not.toHaveBeenCalled();
+    const cancel = Array.from(dialog.querySelectorAll("button")).find(
+      (button) => button.textContent?.trim() === "Cancel",
+    )!;
+    act(() => cancel.click());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+    expect(mocks.run).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(setup);
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+  }
+});

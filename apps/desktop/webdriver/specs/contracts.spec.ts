@@ -42,6 +42,7 @@ const PAGE_LOAD = 20_000;
 const TILE_XPATH: Record<string, string> = {
   "/dashboard": '//li[.//*[normalize-space(text())="Home"]]',
   "/dashboard/transcriptions": '//li[.//*[normalize-space(text())="History"]]',
+  "/dashboard/dictionary": '//li[.//*[normalize-space(text())="Dictionary"]]',
   "/dashboard/settings": '//li[.//*[normalize-space(text())="Settings"]]',
 };
 
@@ -121,6 +122,52 @@ function versionCaptionRect() {
   if (!el) return null;
   const r = el.getBoundingClientRect();
   return { x: r.x, y: r.y, width: r.width, height: r.height };
+}
+
+function audioSliderSnapshot(title: string) {
+  const slider = [
+    ...document.querySelectorAll<HTMLInputElement>(
+      '[role="dialog"] .MuiSlider-root input[type="range"]',
+    ),
+  ].find(
+    (candidate) =>
+      document
+        .getElementById(candidate.getAttribute("aria-labelledby") ?? "")
+        ?.textContent?.trim() === title,
+  );
+  const label = slider
+    ? document.getElementById(slider.getAttribute("aria-labelledby") ?? "")
+    : null;
+  return slider
+    ? {
+        value: slider.value,
+        valueText: slider.getAttribute("aria-valuetext"),
+        readout: label?.nextElementSibling?.textContent?.trim() ?? null,
+      }
+    : null;
+}
+
+function focusReplacementSwitch() {
+  const toggle = document.querySelector<HTMLInputElement>(
+    '[role="dialog"] input[role="switch"]',
+  );
+  toggle?.focus();
+  return Boolean(toggle && document.activeElement === toggle);
+}
+
+function focusAudioSlider(title: string) {
+  const slider = [
+    ...document.querySelectorAll<HTMLInputElement>(
+      '[role="dialog"] .MuiSlider-root input[type="range"]',
+    ),
+  ].find(
+    (candidate) =>
+      document
+        .getElementById(candidate.getAttribute("aria-labelledby") ?? "")
+        ?.textContent?.trim() === title,
+  );
+  slider?.focus();
+  return Boolean(slider && document.activeElement === slider);
 }
 
 async function expectVersionBelowSettings() {
@@ -220,6 +267,53 @@ async function ensureOn(pathname: string) {
     }
   }
   await dismissFeatureDialog();
+}
+
+/**
+ * Preview runtime bootstraps the populated workspace unless the toolbar's
+ * scenario is explicitly reset. Contracts that require zero saved rows must
+ * establish that fixture instead of inheriting state from a previous run.
+ */
+async function resetPreviewScenario(scenario: "empty") {
+  const toolbar = $("[data-preview-toolbar]");
+  const toggle = toolbar.$("button[aria-expanded]");
+  await toggle.waitForDisplayed({ timeout: 5_000 });
+  const expanded = await toggle.getAttribute("aria-expanded");
+  if (expanded !== "true") await toggle.click();
+
+  await toolbar.$('[role="combobox"]').click();
+  const option = $(`[role="option"][data-value="${scenario}"]`);
+  await option.waitForDisplayed({ timeout: 5_000 });
+  await option.click();
+  await browser.waitUntil(
+    async () =>
+      await browser.execute((id: string) => {
+        const toolbar = document.querySelector("[data-preview-toolbar]");
+        const select = toolbar?.querySelector('[role="combobox"]');
+        return (
+          new URLSearchParams(location.search).get("scenario") === id &&
+          select?.getAttribute("aria-expanded") === "false" &&
+          !document.querySelector('[role="listbox"]')
+        );
+      }, scenario),
+    {
+      timeout: 5_000,
+      timeoutMsg: `static: preview scenario did not settle to ${scenario}`,
+    },
+  );
+
+  // Leave no preview-only floating card on top of the real route controls.
+  const currentToggle = toolbar.$("button[aria-expanded]");
+  if ((await currentToggle.getAttribute("aria-expanded")) === "true") {
+    await currentToggle.click();
+  }
+  await browser.waitUntil(
+    async () => (await currentToggle.getAttribute("aria-expanded")) === "false",
+    {
+      timeout: 5_000,
+      timeoutMsg: "static: preview toolbar did not close after fixture reset",
+    },
+  );
 }
 
 async function realClick(tile: TileLocator, name: string) {
@@ -639,6 +733,7 @@ describe("MausAgent native deliverable contract", () => {
   it("m3.0.0.1 #300 routes the History tile to the history page with its empty state", async () => {
     try {
       await ensureOn("/dashboard");
+      await resetPreviewScenario("empty");
       const historyTile = $(TILE_XPATH["/dashboard/transcriptions"]);
       await realClick(historyTile, "History");
 
@@ -710,5 +805,592 @@ describe("MausAgent native deliverable contract", () => {
     } finally {
       await browser.setWindowSize(previous.width, previous.height);
     }
+  });
+
+  it("#437 opens the History Options menu, navigates it, and restores focus in native WebKit", async () => {
+    await browser.url(
+      "tauri://localhost/?scenario=populated&previewPopup=hidden",
+    );
+    await appReady();
+    await settleRoute();
+    await dismissFeatureDialog();
+    await realClick($(TILE_XPATH["/dashboard/transcriptions"]), "History");
+    await browser.waitUntil(
+      async () =>
+        (await browser.execute(() => window.location.pathname)) ===
+        "/dashboard/transcriptions",
+      {
+        timeout: PAGE_LOAD,
+        timeoutMsg: "static: History did not open with populated fixture",
+      },
+    );
+
+    const trigger = $('button[aria-label="Options"]');
+    await trigger.waitForDisplayed({ timeout: PAGE_LOAD });
+    await realClick(trigger, "History Options");
+    await browser.waitUntil(
+      async () => (await trigger.getAttribute("aria-expanded")) === "true",
+      {
+        timeout: 5_000,
+        timeoutMsg: "static: History Options menu did not open",
+      },
+    );
+    const menu = $('[role="menu"]');
+    await menu.waitForDisplayed({ timeout: 5_000 });
+    const menuName = await browser.execute(() => {
+      const menu = document.querySelector('[role="menu"]');
+      const labelledBy = menu?.getAttribute("aria-labelledby");
+      const label = labelledBy ? document.getElementById(labelledBy) : null;
+      return {
+        labelledBy,
+        label: label?.getAttribute("aria-label") ?? label?.textContent?.trim(),
+      };
+    });
+    expect(menuName.labelledBy).toBeTruthy();
+    expect(menuName.label).toBe("Options");
+    await browser.waitUntil(
+      async () =>
+        await browser.execute(
+          () => document.activeElement?.getAttribute("role") === "menuitem",
+        ),
+      {
+        timeout: 5_000,
+        timeoutMsg: "static: initial menu focus did not enter an action",
+      },
+    );
+    expect(
+      await browser.execute(() => document.activeElement?.textContent?.trim()),
+    ).toContain("Export");
+
+    await browser.keys("\uE010"); // W3C WebDriver End
+    expect(
+      await browser.execute(() => document.activeElement?.textContent?.trim()),
+    ).toContain("Delete");
+    await browser.keys("\uE00C"); // W3C WebDriver Escape
+    await browser.waitUntil(
+      async () =>
+        (await trigger.getAttribute("aria-expanded")) === "false" &&
+        !(await browser.execute(() => document.querySelector('[role="menu"]'))),
+      {
+        timeout: 5_000,
+        timeoutMsg: "static: History Options menu did not close on Escape",
+      },
+    );
+    expect(
+      await browser.execute(() =>
+        document.activeElement?.getAttribute("aria-label"),
+      ),
+    ).toBe("Options");
+
+    await browser.keys("\uE00D"); // W3C WebDriver Space activates the focused button
+    await browser.waitUntil(
+      async () => (await trigger.getAttribute("aria-expanded")) === "true",
+      {
+        timeout: 5_000,
+        timeoutMsg: "static: Space did not open History Options",
+      },
+    );
+    await browser.waitUntil(
+      async () =>
+        await browser.execute(
+          () => document.activeElement?.getAttribute("role") === "menuitem",
+        ),
+      {
+        timeout: 5_000,
+        timeoutMsg: "static: keyboard-opened menu did not receive focus",
+      },
+    );
+    await browser.keys("\uE00C"); // W3C WebDriver Escape
+    await browser.waitUntil(
+      async () =>
+        (await trigger.getAttribute("aria-expanded")) === "false" &&
+        !(await browser.execute(() => document.querySelector('[role="menu"]'))),
+      {
+        timeout: 5_000,
+        timeoutMsg: "static: keyboard-opened History menu did not close",
+      },
+    );
+    expect(
+      await browser.execute(() =>
+        document.activeElement?.getAttribute("aria-label"),
+      ),
+    ).toBe("Options");
+  });
+
+  it("#437 names the History row context menu and restores focus in native WebKit", async () => {
+    await browser.url(
+      "tauri://localhost/?scenario=populated&previewPopup=hidden",
+    );
+    await appReady();
+    await settleRoute();
+    await dismissFeatureDialog();
+    await realClick($(TILE_XPATH["/dashboard/transcriptions"]), "History");
+    await browser.waitUntil(
+      async () =>
+        (await browser.execute(() => window.location.pathname)) ===
+        "/dashboard/transcriptions",
+      {
+        timeout: PAGE_LOAD,
+        timeoutMsg: "static: History did not open with populated fixture",
+      },
+    );
+
+    const row = $("[data-transcription-row]");
+    await row.waitForDisplayed({ timeout: PAGE_LOAD });
+    const options = row.$('button[aria-label="Options"]');
+    await options.waitForDisplayed({ timeout: PAGE_LOAD });
+    await browser.execute(() => {
+      document
+        .querySelector<HTMLButtonElement>(
+          '[data-transcription-row] button[aria-label="Options"]',
+        )
+        ?.focus();
+    });
+
+    await row.click({ button: "right" });
+    const menu = $('[role="menu"]');
+    await menu.waitForDisplayed({ timeout: 5_000 });
+    expect(await menu.getAttribute("aria-label")).toBe("Context menu");
+    expect(await menu.getComputedRole()).toBe("menu");
+    expect(await menu.getComputedLabel()).toBe("Context menu");
+    expect(
+      await browser.execute(() => document.activeElement?.getAttribute("role")),
+    ).toBe("menu");
+    const geometry = await browser.execute(() => {
+      const rect = document
+        .querySelector<HTMLElement>('[role="menu"]')!
+        .getBoundingClientRect();
+      return {
+        left: rect.left,
+        top: rect.top,
+        right: rect.right,
+        bottom: rect.bottom,
+        width: rect.width,
+        height: rect.height,
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+      };
+    });
+    expect(geometry.width).toBeGreaterThan(0);
+    expect(geometry.height).toBeGreaterThan(0);
+    expect(geometry.left).toBeGreaterThanOrEqual(0);
+    expect(geometry.top).toBeGreaterThanOrEqual(0);
+    expect(geometry.right).toBeLessThanOrEqual(geometry.viewportWidth);
+    expect(geometry.bottom).toBeLessThanOrEqual(geometry.viewportHeight);
+
+    await browser.keys("\uE010"); // W3C WebDriver End
+    expect(
+      await browser.execute(() => {
+        const menu = document.querySelector<HTMLElement>('[role="menu"]');
+        const activeId = menu?.getAttribute("aria-activedescendant");
+        return activeId
+          ? document.getElementById(activeId)?.textContent?.trim()
+          : null;
+      }),
+    ).toContain("Delete");
+
+    await browser.keys("\uE00C"); // W3C WebDriver Escape
+    await browser.waitUntil(
+      async () =>
+        !(await browser.execute(() => document.querySelector('[role="menu"]'))),
+      {
+        timeout: 5_000,
+        timeoutMsg: "static: History row context menu did not close on Escape",
+      },
+    );
+    expect(
+      await browser.execute(() =>
+        document.activeElement?.getAttribute("aria-label"),
+      ),
+    ).toBe("Options");
+  });
+
+  it("#437 keeps the History copy action named while its hover tooltip is open in native WebKit", async () => {
+    await browser.url(
+      "tauri://localhost/?scenario=populated&previewPopup=hidden",
+    );
+    await appReady();
+    await settleRoute();
+    await dismissFeatureDialog();
+    await realClick($(TILE_XPATH["/dashboard/transcriptions"]), "History");
+    await browser.waitUntil(
+      async () =>
+        (await browser.execute(() => window.location.pathname)) ===
+        "/dashboard/transcriptions",
+      {
+        timeout: PAGE_LOAD,
+        timeoutMsg: "static: History did not open for tooltip contract",
+      },
+    );
+
+    const copyAction = $(
+      '[data-transcription-row] button[aria-label="Copy text"]',
+    );
+    await copyAction.waitForDisplayed({ timeout: PAGE_LOAD });
+    await copyAction.moveTo();
+    const tooltip = $('[role="tooltip"]');
+    await tooltip.waitForDisplayed({ timeout: 5_000 });
+    expect(await tooltip.getText()).toBe("Copy text");
+    expect(await tooltip.getComputedRole()).toBe("tooltip");
+    expect(await copyAction.getComputedRole()).toBe("button");
+    expect(await copyAction.getComputedLabel()).toBe("Copy text");
+
+    // WCAG hoverability: the tooltip remains visible while the pointer crosses
+    // from its trigger onto the popup itself.
+    await tooltip.moveTo();
+    await browser.waitUntil(async () => await tooltip.isDisplayed(), {
+      timeout: 2_000,
+      timeoutMsg: "static: History tooltip closed while pointer entered it",
+    });
+    await browser.keys("\uE00C"); // W3C WebDriver Escape
+    await browser.waitUntil(
+      async () =>
+        await browser.execute(() => {
+          const tooltip =
+            document.querySelector<HTMLElement>('[role="tooltip"]');
+          return !tooltip || Number(getComputedStyle(tooltip).opacity) === 0;
+        }),
+      {
+        timeout: 5_000,
+        timeoutMsg: "static: Escape did not dismiss the History tooltip",
+      },
+    );
+    expect(await copyAction.getComputedLabel()).toBe("Copy text");
+  });
+
+  it("#437 exposes Getting started guidance as a description in native WebKit", async () => {
+    await browser.url(
+      "tauri://localhost/?scenario=populated&previewPopup=hidden",
+    );
+    await appReady();
+    await settleRoute();
+    await dismissFeatureDialog();
+
+    const info = $(
+      'button[aria-label="More information about Select a different writing style"]',
+    );
+    await info.waitForDisplayed({ timeout: PAGE_LOAD });
+    await info.moveTo();
+    const tooltip = $('[role="tooltip"]');
+    await tooltip.waitForDisplayed({ timeout: 5_000 });
+    expect(await info.getComputedRole()).toBe("button");
+    expect(await info.getComputedLabel()).toBe(
+      "More information about Select a different writing style",
+    );
+    expect(await tooltip.getComputedRole()).toBe("tooltip");
+    expect(await tooltip.getText()).toBe(
+      "Go to the Styles page and choose a writing style to change how your dictation sounds.",
+    );
+    const relation = await browser.execute(() => {
+      const button = document.querySelector<HTMLButtonElement>(
+        'button[aria-label="More information about Select a different writing style"]',
+      );
+      const describedBy = button?.getAttribute("aria-describedby");
+      const tooltip = describedBy ? document.getElementById(describedBy) : null;
+      return {
+        buttonName: button?.getAttribute("aria-label"),
+        describedBy,
+        tooltipId: tooltip?.id,
+        tooltipText: tooltip?.textContent?.trim(),
+      };
+    });
+    expect(relation.buttonName).toBe(
+      "More information about Select a different writing style",
+    );
+    expect(relation.describedBy).toBeTruthy();
+    expect(relation.tooltipId).toBe(relation.describedBy);
+    expect(relation.tooltipText).toContain(
+      "Go to the Styles page and choose a writing style",
+    );
+
+    await tooltip.moveTo();
+    await browser.keys("\uE00C"); // W3C WebDriver Escape
+    await browser.waitUntil(
+      async () =>
+        await browser.execute(() => {
+          const tooltip =
+            document.querySelector<HTMLElement>('[role="tooltip"]');
+          return !tooltip || Number(getComputedStyle(tooltip).opacity) === 0;
+        }),
+      {
+        timeout: 5_000,
+        timeoutMsg: "static: Escape did not dismiss Getting started help",
+      },
+    );
+
+    // Reach the adjacent info button by actual WebDriver Tab input so WebKit
+    // enters its keyboard-focus-visible modality, not programmatic focus alone.
+    await browser.execute(() => {
+      document
+        .querySelector<HTMLButtonElement>(
+          'button[aria-label="More information about Use mausVoice in 3 different apps"]',
+        )
+        ?.focus();
+    });
+    await browser.keys("\uE004"); // W3C WebDriver Tab
+    await browser.waitUntil(
+      async () =>
+        await browser.execute(
+          () =>
+            document.activeElement?.getAttribute("aria-label") ===
+            "More information about Select a different writing style",
+        ),
+      {
+        timeout: 2_000,
+        timeoutMsg: "static: Tab did not focus the style-guidance button",
+      },
+    );
+    await tooltip.waitForDisplayed({ timeout: 5_000 });
+    expect(await info.getComputedLabel()).toBe(
+      "More information about Select a different writing style",
+    );
+    expect(
+      await browser.execute(() =>
+        document
+          .querySelector<HTMLButtonElement>(
+            'button[aria-label="More information about Select a different writing style"]',
+          )
+          ?.getAttribute("aria-describedby"),
+      ),
+    ).toBeTruthy();
+    await browser.keys("\uE00C"); // W3C WebDriver Escape from keyboard focus
+    await browser.waitUntil(
+      async () =>
+        await browser.execute(() => {
+          const tooltip =
+            document.querySelector<HTMLElement>('[role="tooltip"]');
+          return !tooltip || Number(getComputedStyle(tooltip).opacity) === 0;
+        }),
+      {
+        timeout: 5_000,
+        timeoutMsg: "static: Escape did not dismiss keyboard-focused help",
+      },
+    );
+  });
+
+  it("#437 exposes the live home speed metric help as a description in native WebKit", async () => {
+    await browser.url(
+      "tauri://localhost/?scenario=populated&previewPopup=hidden",
+    );
+    await appReady();
+    await settleRoute();
+    await dismissFeatureDialog();
+
+    const speed = $('[data-home-grid-area="speed"] > div[tabindex="0"]');
+    await speed.waitForDisplayed({ timeout: PAGE_LOAD });
+    await speed.click();
+    expect(
+      await browser.execute(() =>
+        document.activeElement?.matches(
+          '[data-home-grid-area="speed"] > div[tabindex="0"]',
+        ),
+      ),
+    ).toBe(true);
+    const tooltip = $('[role="tooltip"]');
+    await tooltip.waitForDisplayed({ timeout: 5_000 });
+    expect(await tooltip.getComputedRole()).toBe("tooltip");
+    const help = await tooltip.getText();
+    expect(help).toMatch(
+      /^(Average words per minute across your last \d+ dictations?\. Compared against a median typing speed of 40 WPM\.|Dictation speed needs text and a valid recording duration\.)$/,
+    );
+    const relation = await browser.execute(() => {
+      const trigger = document.querySelector<HTMLElement>(
+        '[data-home-grid-area="speed"] > div[tabindex="0"]',
+      );
+      const describedBy = trigger?.getAttribute("aria-describedby");
+      const tooltip = describedBy ? document.getElementById(describedBy) : null;
+      return {
+        describedBy,
+        tooltipId: tooltip?.id,
+        tooltipText: tooltip?.textContent?.trim(),
+      };
+    });
+    expect(relation.describedBy).toBeTruthy();
+    expect(relation.tooltipId).toBe(relation.describedBy);
+    expect(relation.tooltipText).toBe(help);
+
+    await tooltip.moveTo();
+    await browser.keys("\uE00C"); // W3C WebDriver Escape
+    await browser.waitUntil(
+      async () =>
+        await browser.execute(() => {
+          const tooltip =
+            document.querySelector<HTMLElement>('[role="tooltip"]');
+          return !tooltip || Number(getComputedStyle(tooltip).opacity) === 0;
+        }),
+      {
+        timeout: 5_000,
+        timeoutMsg: "static: Escape did not dismiss home speed help",
+      },
+    );
+  });
+
+  it("#437 opens the Audio overlay and commits keyboard values in native WebKit", async () => {
+    await ensureOn("/dashboard/settings");
+    const dictationPage = $('a[href="/dashboard/settings/dictation"]');
+    await dictationPage.waitForDisplayed({ timeout: PAGE_LOAD });
+    await dictationPage.click();
+    await browser.waitUntil(
+      async () =>
+        (await browser.execute(() => window.location.pathname)) ===
+        "/dashboard/settings/dictation",
+      {
+        timeout: PAGE_LOAD,
+        timeoutMsg: "static: Dictation settings route did not open",
+      },
+    );
+
+    const audioOpener = $('[data-setting-key="audio"]');
+    await audioOpener.waitForDisplayed({ timeout: PAGE_LOAD });
+    await realClick(audioOpener, "Audio settings");
+    const dialog = $('[role="dialog"]');
+    await dialog.waitForDisplayed({ timeout: PAGE_LOAD });
+    expect(await dialog.getComputedRole()).toBe("dialog");
+    expect(await dialog.getComputedLabel()).toBe("Audio");
+
+    const pillSlider = async () =>
+      browser.execute(audioSliderSnapshot, "Pill click volume");
+    const dimSlider = async () =>
+      browser.execute(audioSliderSnapshot, "Dim audio while dictating");
+    const pillInitial = await pillSlider();
+    const dimInitial = await dimSlider();
+    expect(pillInitial?.value).toBe("0.35");
+    expect(dimInitial?.value).toBe("1");
+
+    expect(await browser.execute(focusAudioSlider, "Pill click volume")).toBe(
+      true,
+    );
+    await browser.keys("\uE014"); // W3C WebDriver ArrowRight
+    await browser.waitUntil(
+      async () => {
+        const snapshot = await pillSlider();
+        return (
+          snapshot?.value === "0.4" &&
+          snapshot.valueText === "40%" &&
+          snapshot.readout === "40%"
+        );
+      },
+      {
+        timeout: 5_000,
+        timeoutMsg:
+          "static: Audio keyboard commit/readout did not settle at 40%",
+      },
+    );
+
+    expect(
+      await browser.execute(focusAudioSlider, "Dim audio while dictating"),
+    ).toBe(true);
+    await browser.keys("\uE012"); // W3C WebDriver ArrowLeft
+    await browser.waitUntil(
+      async () => {
+        const snapshot = await dimSlider();
+        return (
+          snapshot?.value === "0.95" &&
+          snapshot.valueText === "95%" &&
+          snapshot.readout === "95%"
+        );
+      },
+      {
+        timeout: 5_000,
+        timeoutMsg:
+          "static: Audio keyboard commit/readout did not settle at 95%",
+      },
+    );
+
+    await browser.keys("\uE00C"); // W3C WebDriver Escape
+    await browser.waitUntil(
+      async () =>
+        !(await browser.execute(() =>
+          document.querySelector('[role="dialog"]'),
+        )),
+      {
+        timeout: 5_000,
+        timeoutMsg: "static: Audio dialog did not close on Escape",
+      },
+    );
+    expect(
+      await browser.execute(() =>
+        document.activeElement?.getAttribute("data-setting-key"),
+      ),
+    ).toBe("audio");
+  });
+
+  it("#437 exercises Add term replacement and discard focus in native WebKit", async () => {
+    await ensureOn("/dashboard/dictionary");
+    const addTrigger = $("button[data-dictionary-add]");
+    await addTrigger.waitForDisplayed({ timeout: PAGE_LOAD });
+    await realClick(addTrigger, "Add dictionary term");
+    const dialog = $('[role="dialog"]');
+    await dialog.waitForDisplayed({ timeout: PAGE_LOAD });
+
+    const openingFocus = await browser.execute(() => {
+      const dialog = document.querySelector('[role="dialog"]');
+      return Boolean(dialog?.contains(document.activeElement));
+    });
+    expect(openingFocus).toBe(true);
+
+    expect(await browser.execute(focusReplacementSwitch)).toBe(true);
+    await browser.keys("\uE00D"); // W3C WebDriver Space
+    const original = $(
+      '//div[@role="dialog"]//label[normalize-space(.)="Original term"]/following::input[1]',
+    );
+    const replacement = $(
+      '//div[@role="dialog"]//label[normalize-space(.)="Replacement term"]/following::input[1]',
+    );
+    await original.waitForDisplayed({ timeout: 5_000 });
+    await replacement.waitForDisplayed({ timeout: 5_000 });
+    await original.setValue("maus voice");
+    await replacement.setValue("mausvoice");
+    expect(await original.getValue()).toBe("maus voice");
+    expect(await replacement.getValue()).toBe("mausvoice");
+
+    const addButton = $(
+      '//div[@role="dialog"]//button[normalize-space(.)="Add"]',
+    );
+    const cancelButton = $(
+      '//div[@role="dialog"]//button[normalize-space(.)="Cancel"]',
+    );
+    await addButton.waitForEnabled({ timeout: 5_000 });
+    await cancelButton.click();
+    const confirmation = $(
+      '//div[@role="dialog"][.//*[normalize-space(.)="Discard changes?"]]',
+    );
+    await confirmation.waitForDisplayed({ timeout: 5_000 });
+    await browser.keys("\uE00C"); // W3C WebDriver Escape cancels discard
+    await confirmation.waitForDisplayed({ reverse: true, timeout: 5_000 });
+    await browser.waitUntil(
+      async () =>
+        await browser.execute(() =>
+          [
+            ...document.querySelectorAll<HTMLButtonElement>(
+              '[role="dialog"] button',
+            ),
+          ].some(
+            (button) =>
+              button.textContent?.trim() === "Cancel" &&
+              button === document.activeElement,
+          ),
+        ),
+      {
+        timeout: 5_000,
+        timeoutMsg:
+          "static: canceling discard did not return focus to the Add term dialog",
+      },
+    );
+    expect(await dialog.isDisplayed()).toBe(true);
+    expect(await original.getValue()).toBe("maus voice");
+    expect(await replacement.getValue()).toBe("mausvoice");
+
+    await browser.keys("\uE00C"); // The retained draft prompts again.
+    await confirmation.waitForDisplayed({ timeout: 5_000 });
+    await $(
+      '//div[@role="dialog"][.//*[normalize-space(.)="Discard changes?"]]//button[normalize-space(.)="Discard"]',
+    ).click();
+    await dialog.waitForDisplayed({ reverse: true, timeout: 5_000 });
+    expect(
+      await browser.execute(() =>
+        document.activeElement?.matches("button[data-dictionary-add]"),
+      ),
+    ).toBe(true);
   });
 });

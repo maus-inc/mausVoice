@@ -19,6 +19,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -46,6 +47,7 @@ import { SHORTCUT_COPY } from "./shortcut-copy";
 import {
   chromeSelectMenuItemSx,
   chromeSelectMenuProps,
+  withSelectListboxLabel,
 } from "../common/chromeMenu";
 import { getDetectedSystemLocale, getMyUser } from "../../utils/user.utils";
 import { HotKey } from "../common/HotKey";
@@ -58,7 +60,7 @@ type DictationLanguageRowProps = {
   conflictLabels: ShortcutConflictLabel[];
   onLanguageChange: (language: string) => void;
   onHotkeyChange: (keys: string[]) => void;
-  onDelete?: () => void;
+  onDelete?: (hadFocus: boolean) => void;
   canDelete: boolean;
   index: number;
   disabled: boolean;
@@ -76,6 +78,10 @@ const DictationLanguageRow = ({
   disabled,
 }: DictationLanguageRowProps) => {
   const intl = useIntl();
+  const languageAccessibleName = intl.formatMessage(
+    { defaultMessage: "Language {number}" },
+    { number: index + 1 },
+  );
   const handleLanguageChange = (event: SelectChangeEvent<string>) => {
     onLanguageChange(event.target.value);
   };
@@ -97,16 +103,14 @@ const DictationLanguageRow = ({
             value={language}
             disabled={disabled}
             onChange={handleLanguageChange}
-            inputProps={{
-              "aria-label": intl.formatMessage(
-                { defaultMessage: "Language {number}" },
-                { number: index + 1 },
-              ),
-            }}
+            inputProps={{ "aria-label": languageAccessibleName }}
             size="small"
             variant="outlined"
             fullWidth
-            MenuProps={chromeSelectMenuProps}
+            MenuProps={withSelectListboxLabel(
+              chromeSelectMenuProps,
+              languageAccessibleName,
+            )}
           >
             {DICTATION_LANGUAGE_OPTIONS.map(([value, label]) => (
               <MenuItem key={value} value={value} sx={chromeSelectMenuItemSx}>
@@ -128,7 +132,9 @@ const DictationLanguageRow = ({
           <IconButton
             size="small"
             disabled={disabled}
-            onClick={onDelete}
+            onClick={(event) =>
+              onDelete?.(document.activeElement === event.currentTarget)
+            }
             aria-label={intl.formatMessage(
               { defaultMessage: "Remove language {number}" },
               { number: index + 1 },
@@ -240,6 +246,8 @@ const useLanguageDraft = (open: boolean) => {
 export const DictationLanguageDialog = () => {
   const titleId = useId();
   const descriptionId = useId();
+  const addLanguageRef = useRef<HTMLButtonElement>(null);
+  const restoreAfterDelete = useRef(false);
   const open = useAppStore(
     (state) => state.settings.dictationLanguageDialogOpen,
   );
@@ -256,6 +264,13 @@ export const DictationLanguageDialog = () => {
     initialLanguage,
     hotkeySnapshot,
   } = useLanguageDraft(open);
+
+  useLayoutEffect(() => {
+    if (restoreAfterDelete.current) {
+      restoreAfterDelete.current = false;
+      addLanguageRef.current?.focus();
+    }
+  }, [rows]);
 
   const handleClose = () => {
     if (saveInFlight.current) return;
@@ -276,7 +291,8 @@ export const DictationLanguageDialog = () => {
     );
   };
 
-  const handleDelete = (rowId: string) => {
+  const handleDelete = (rowId: string, hadFocus: boolean) => {
+    restoreAfterDelete.current = hadFocus;
     setRows((prev) => prev.filter((r) => r.rowId !== rowId));
   };
 
@@ -418,12 +434,13 @@ export const DictationLanguageDialog = () => {
                   handleLanguageChange(row.rowId, lang)
                 }
                 onHotkeyChange={(keys) => handleHotkeyChange(row.rowId, keys)}
-                onDelete={() => handleDelete(row.rowId)}
+                onDelete={(hadFocus) => handleDelete(row.rowId, hadFocus)}
                 canDelete={canDelete}
               />
             </Fragment>
           ))}
           <Button
+            ref={addLanguageRef}
             variant="text"
             startIcon={<Plus size={18} strokeWidth={1.9} />}
             size="small"
@@ -444,8 +461,16 @@ export const DictationLanguageDialog = () => {
         <Button
           variant="contained"
           onClick={() => void handleSave()}
-          disabled={isSaving}
+          aria-disabled={isSaving || undefined}
           aria-busy={isSaving}
+          sx={{
+            '&[aria-disabled="true"]': {
+              color: "action.disabled",
+              backgroundColor: "action.disabledBackground",
+              boxShadow: "none",
+              pointerEvents: "none",
+            },
+          }}
         >
           {isSaving ? (
             <BusyButtonLabel>

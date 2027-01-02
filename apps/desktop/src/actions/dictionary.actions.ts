@@ -5,12 +5,13 @@ import { getTermRepo } from "../repos";
 import { getAppState, produceAppState } from "../store";
 import { registerTerms } from "../utils/app.utils";
 import { createId } from "../utils/id.utils";
+import { isPersistenceAllowed } from "../utils/incognito.utils";
 import { createDictionaryTerm } from "../utils/term-mutation-queue";
 import {
   dictionaryMutationRevision,
   waitForDictionaryMutations,
 } from "../utils/dictionary-mutations";
-import { getLogger } from "../utils/log.utils";
+import { describeErrorForLog, getLogger } from "../utils/log.utils";
 import {
   type LocalDataWriteLease,
   getLocalDataClearGeneration,
@@ -64,7 +65,21 @@ export const loadDictionary = async (): Promise<void> => {
   }
 };
 
+// The checklist is ancillary: after persistence succeeds, failure here must
+// not turn a confirmed insert into a reported uncertain dictionary write.
+export const markDictionaryChecklist = (lease: LocalDataWriteLease): void => {
+  try {
+    setLocalStorageValue("mausvoice:checklist-dictionary", true, lease);
+  } catch (error) {
+    getLogger().warning("Could not update dictionary checklist", error);
+  }
+};
+
+// `failed` counts unconfirmed responses, not proven rollbacks: an insert may
+// have committed before the transport rejected its response.
 type GlossaryResult = { created: Term[]; failed: number };
+
+type GlossaryWriteOptions = { requiresPersistence?: boolean };
 
 /**
  * Adds one value as a glossary term (not a replacement rule). Optimistic update
@@ -78,9 +93,15 @@ const addGlossaryTerm = async (
   sourceValue: string,
   result: GlossaryResult,
   lease: LocalDataWriteLease,
+  options: GlossaryWriteOptions,
 ): Promise<void> => {
   const normalized = sourceValue.trim();
   if (!normalized) {
+    return;
+  }
+  // Dictation-derived terms are decided at the write, not at the click: the
+  // user can turn private mode on while the accept is still in flight.
+  if (options.requiresPersistence && !isPersistenceAllowed()) {
     return;
   }
 
@@ -107,16 +128,21 @@ const addGlossaryTerm = async (
       }
       result.created.push(persisted);
       // All glossary creation paths satisfy the onboarding checklist.
-      setLocalStorageValue("mausvoice:checklist-dictionary", true, lease);
+      markDictionaryChecklist(lease);
     },
     (error) => {
       produceAppState((draft) => {
-        delete draft.termById[newTerm.id];
+        draft.termById = Object.fromEntries(
+          Object.entries(draft.termById).filter(([id]) => id !== newTerm.id),
+        );
         draft.dictionary.termIds = draft.dictionary.termIds.filter(
           (id) => id !== newTerm.id,
         );
       }, lease);
-      getLogger().warning(`Failed to create glossary term: ${error}`);
+      getLogger().warning(
+        "Could not confirm glossary term creation.",
+        describeErrorForLog(error),
+      );
       result.failed += 1;
     },
     lease,
@@ -126,11 +152,16 @@ const addGlossaryTerm = async (
 /**
  * Adds each value as a glossary term (not a replacement rule). Optimistic
  * update with rollback per term, so one failure does not abort the rest.
- * Returns the terms that were persisted and how many failed.
+ * Returns confirmed terms and the number of unconfirmed responses.
+ *
+ * `requiresPersistence` gates every term on the persistence decision taken at
+ * the moment of the write, which is what keeps an in-flight dictation write
+ * out of the dictionary once private mode begins mid-save.
  */
 export const createGlossaryTerms = async (
   sourceValues: string[],
   existingLease?: LocalDataWriteLease,
+  options: GlossaryWriteOptions = {},
 ): Promise<GlossaryResult> =>
   withLocalDataWrite(async (lease) => {
     const result: GlossaryResult = { created: [], failed: 0 };
@@ -142,7 +173,7 @@ export const createGlossaryTerms = async (
     // shape of the code instead of leaving it to look accidental.
     await sourceValues.reduce(
       (chain, sourceValue) =>
-        chain.then(() => addGlossaryTerm(sourceValue, result, lease)),
+        chain.then(() => addGlossaryTerm(sourceValue, result, lease, options)),
       Promise.resolve(),
     );
 

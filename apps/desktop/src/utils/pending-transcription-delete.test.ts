@@ -98,6 +98,69 @@ describe("pending transcription delete", () => {
     expect(deleteTranscription).toHaveBeenCalledWith("t1", expect.any(Object));
   });
 
+  it.each(["clear", "restore"] as const)(
+    "rejects scheduling during %s instead of reporting a delete",
+    async (operation) => {
+      vi.useFakeTimers();
+      const { beginLocalDataClear, beginLocalDataRestore } =
+        await import("./local-data-write-gate");
+      const { scheduleTranscriptionDelete, isTranscriptionPendingDelete } =
+        await import("./pending-transcription-delete");
+      const release = await (operation === "clear"
+        ? beginLocalDataClear()
+        : beginLocalDataRestore());
+      try {
+        expect(() => scheduleTranscriptionDelete(snapshot, 5000)).toThrow();
+        expect(isTranscriptionPendingDelete(snapshot.id)).toBe(false);
+        expect(deleteTranscription).not.toHaveBeenCalled();
+        expect(produceCalls).toHaveLength(0);
+      } finally {
+        window.localStorage.removeItem(LOCAL_DATA_CLEAR_PENDING_STORAGE_KEY);
+        release();
+      }
+    },
+  );
+
+  it("fires the second schedule when a rescheduled undo window elapses", async () => {
+    vi.useFakeTimers();
+    const { scheduleTranscriptionDelete, undoTranscriptionDelete } =
+      await import("./pending-transcription-delete");
+
+    scheduleTranscriptionDelete(snapshot, 5000);
+    expect(undoTranscriptionDelete("t1")).toBe(true);
+    scheduleTranscriptionDelete(snapshot, 2000);
+    await vi.advanceTimersByTimeAsync(5000);
+
+    expect(deleteTranscription).toHaveBeenCalledTimes(1);
+    expect(deleteTranscription).toHaveBeenCalledWith("t1", expect.any(Object));
+  });
+
+  it("schedules one delete when the same row is scheduled twice", async () => {
+    vi.useFakeTimers();
+    const { scheduleTranscriptionDelete } =
+      await import("./pending-transcription-delete");
+
+    scheduleTranscriptionDelete(snapshot, 5000);
+    scheduleTranscriptionDelete(snapshot, 5000);
+    await vi.advanceTimersByTimeAsync(5000);
+
+    expect(deleteTranscription).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses an undo after the delete committed", async () => {
+    vi.useFakeTimers();
+    const { scheduleTranscriptionDelete, undoTranscriptionDelete } =
+      await import("./pending-transcription-delete");
+
+    scheduleTranscriptionDelete(snapshot, 1000);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(deleteTranscription).toHaveBeenCalledTimes(1);
+
+    expect(undoTranscriptionDelete("t1")).toBe(false);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(deleteTranscription).toHaveBeenCalledTimes(1);
+  });
+
   it("does not restore a pending snapshot into memory after clear starts", async () => {
     vi.useFakeTimers();
     const { beginLocalDataClear } = await import("./local-data-write-gate");
@@ -124,8 +187,7 @@ describe("pending transcription delete", () => {
       await import("./pending-transcription-delete");
 
     memory.set(PENDING_DELETE_STORAGE_KEY, JSON.stringify(["t1"]));
-    resumePendingTranscriptionDeletes();
-    await Promise.resolve();
+    await resumePendingTranscriptionDeletes();
     expect(deleteTranscription).toHaveBeenCalledWith("t1", expect.any(Object));
   });
 
@@ -179,15 +241,13 @@ describe("pending transcription delete", () => {
     );
     const first = await import("./pending-transcription-delete");
     memory.set(first.PENDING_DELETE_STORAGE_KEY, JSON.stringify(["t1"]));
-    first.resumePendingTranscriptionDeletes();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await first.resumePendingTranscriptionDeletes();
     expect(
       JSON.parse(memory.get(first.PENDING_DELETE_STORAGE_KEY) ?? "[]"),
     ).toEqual(["t1"]);
     vi.resetModules();
     const next = await import("./pending-transcription-delete");
-    next.resumePendingTranscriptionDeletes();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await next.resumePendingTranscriptionDeletes();
     expect(deleteTranscription).toHaveBeenCalledTimes(2);
     expect(memory.has(first.PENDING_DELETE_STORAGE_KEY)).toBe(false);
   });

@@ -1229,10 +1229,15 @@ pub fn get_selected_text() -> Option<String> {
     let previous = crate::platform::SavedClipboard::save(&mut clipboard);
     clipboard.clear().ok();
 
-    super::input::simulate_cmd_c().ok()?;
-    thread::sleep(Duration::from_millis(100));
-
-    let selected = clipboard.get_text().ok();
+    // Do not return early on a failed simulated copy: the clipboard was
+    // already cleared and still has to be restored on this path.
+    let copy_succeeded = super::input::simulate_cmd_c().is_ok();
+    let selected = if copy_succeeded {
+        thread::sleep(Duration::from_millis(100));
+        clipboard.get_text().ok()
+    } else {
+        None
+    };
 
     thread::spawn(move || {
         thread::sleep(Duration::from_millis(100));

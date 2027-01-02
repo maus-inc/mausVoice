@@ -88,6 +88,7 @@ export const BouncyTooltip = ({
 
   return (
     <Box
+      aria-hidden={!visible}
       sx={{
         position: "absolute",
         // Sits inside the strip the anchoring container reserves beneath the
@@ -115,13 +116,13 @@ export const BouncyTooltip = ({
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
-          color: theme.vars?.palette.text.primary ?? theme.palette.text.primary,
+          color: theme.vars?.palette.tooltipFg ?? theme.palette.tooltipFg,
         })}
       >
-        {/* Coach marks are part of the product, not the OS: neutral paper on
-            the surface ladder with the app's hairline + soft lift, instead of
-            a harsh inverted slab with a stock drop shadow. The arrow takes
-            the same face color so the two parts read as one shape. */}
+        {/* Coach marks are part of the product, not the OS: the tooltip paint
+            with the app's rim and soft lift, instead of a stock drop shadow.
+            The arrow takes the same face color so the two parts read as one
+            shape. */}
         <Box
           sx={(theme) => ({
             width: 0,
@@ -129,7 +130,7 @@ export const BouncyTooltip = ({
             borderLeft: "8px solid transparent",
             borderRight: "8px solid transparent",
             borderBottom: `8px solid ${
-              theme.vars?.palette.level1 ?? theme.palette.background.paper
+              theme.vars?.palette.tooltipBg ?? theme.palette.tooltipBg
             }`,
             filter: "drop-shadow(0 -1px 1px var(--app-tooltip-arrow-shadow))",
           })}
@@ -144,8 +145,7 @@ export const BouncyTooltip = ({
             // cuts the last cap in half.
             flexWrap: "wrap",
             gap: 1,
-            bgcolor:
-              theme.vars?.palette.level1 ?? theme.palette.background.paper,
+            bgcolor: theme.vars?.palette.tooltipBg ?? theme.palette.tooltipBg,
             px: 2,
             py: 1,
             borderRadius: 1,

@@ -7,11 +7,16 @@ import {
   Typography,
 } from "@mui/material";
 import { FormattedMessage } from "react-intl";
+import { useId } from "react";
 import {
   launchNormallyAfterElevationDecline,
   quitAfterElevationDecline,
 } from "../../actions/elevation.actions";
 import { useAppStore } from "../../store";
+import {
+  compactDialogOrShortQuery,
+  focusableDialogContentSx,
+} from "../../styles/viewport";
 
 /**
  * Shown when the Windows UAC elevation prompt for admin-on-startup is
@@ -22,6 +27,8 @@ import { useAppStore } from "../../store";
  * pre-init elevation helper surface, before the dashboard router loads.
  */
 export const ElevationDeclinedDialog = () => {
+  const titleId = useId();
+  const descriptionId = useId();
   const open = useAppStore(
     (state) => state.settings.elevationDeclinedDialogOpen,
   );
@@ -35,12 +42,34 @@ export const ElevationDeclinedDialog = () => {
   };
 
   return (
-    <Dialog open={open} onClose={handleLaunchNormally} maxWidth="xs" fullWidth>
-      <DialogTitle>
+    <Dialog
+      open={open}
+      onClose={handleLaunchNormally}
+      maxWidth="xs"
+      fullWidth
+      aria-labelledby={titleId}
+      aria-describedby={descriptionId}
+      sx={{
+        [compactDialogOrShortQuery]: {
+          "& .MuiDialog-paper": {
+            margin: 1.5,
+            width: "calc(100% - 24px)",
+            maxHeight: "calc(100% - 24px)",
+          },
+        },
+      }}
+    >
+      <DialogTitle id={titleId}>
         <FormattedMessage defaultMessage="Administrator permission declined" />
       </DialogTitle>
-      <DialogContent>
+      <DialogContent
+        role="region"
+        aria-labelledby={titleId}
+        tabIndex={0}
+        sx={focusableDialogContentSx}
+      >
         <Typography
+          id={descriptionId}
           variant="body2"
           sx={{
             color: "text.secondary",

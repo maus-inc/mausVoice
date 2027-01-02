@@ -8,6 +8,7 @@ import {
   findEditCorrections,
 } from "../utils/edit-watch.utils";
 import { getLogger } from "../utils/log.utils";
+import { isPersistenceAllowed } from "../utils/incognito.utils";
 import { getLocalStorage } from "../utils/local-storage.utils";
 import { withLocalDataWriteSync } from "../utils/local-data-write-gate";
 import { getMyUserPreferences } from "../utils/user.utils";
@@ -190,6 +191,9 @@ const readDeniedTerms = (): Set<string> => {
 };
 
 const rememberDeniedTerm = (term: string): void => {
+  if (!isPersistenceAllowed()) {
+    return;
+  }
   const key = term.toLowerCase();
   withLocalDataWriteSync(() => {
     // Bound the session copy to match the durable list, so terms rotated out of
@@ -230,62 +234,6 @@ const readFieldText = async (): Promise<string | null> => {
     "get_text_field_info",
   );
   return info.textContent?.trim() || null;
-};
-
-/**
- * Records the sample as the baseline when it is the first one that can be
- * trusted, and keeps looking for a later paste.
- *
- * A read taken before the dictation lands is indistinguishable from one taken
- * straight after it by containment alone, so the sample is only latched once
- * the field is seen to hold the dictated text, and a later sample holding more
- * copies of it than the latched one means the capture raced the paste and the
- * baseline moves to that later read. Without the second rule, dictating the
- * same sentence into the same field twice latches the pre-paste text, and the
- * correction to the second copy is then read as an edit to unrelated text and
- * never learned.
- *
- * A failed read is expected rather than fatal: the native command rejects on a
- * timeout, which is the normal outcome while the target app is busy inserting.
- * The capture spends its remaining attempts instead of ending early, because
- * the settled-poll fallback cannot cover the same gap. It only sees samples
- * from at least one poll after the field went quiet, by which time a fast
- * correction has already replaced the dictation.
- *
- * The passes recurse rather than loop over an await: each one is separated from
- * the last by a fixed interval, and a timer that measured the target app after
- * it settled has no reason to be measured twice at once.
- */
-const captureBaseline = async (
-  snapshot: WatchSnapshot,
-  attemptsLeft = BASELINE_CAPTURE_ATTEMPTS,
-): Promise<void> => {
-  if (activeWatch !== snapshot) {
-    return;
-  }
-
-  try {
-    const fieldText = await readFieldText();
-    if (activeWatch !== snapshot) {
-      return;
-    }
-    if (fieldText) {
-      const occurrences = countDictationOccurrences(snapshot.text, fieldText);
-      const isNewerPaste =
-        !snapshot.baselineText || occurrences > snapshot.baselineOccurrences;
-      if (occurrences > 0 && isNewerPaste) {
-        snapshot.baselineText = fieldText;
-        snapshot.baselineOccurrences = occurrences;
-      }
-    }
-  } catch (error) {
-    getLogger().warning(`Edit watch baseline capture failed: ${error}`);
-  }
-
-  await delayed(BASELINE_CAPTURE_INTERVAL_MS);
-  if (attemptsLeft > 1) {
-    await captureBaseline(snapshot, attemptsLeft - 1);
-  }
 };
 
 /**
@@ -345,6 +293,89 @@ const dismissSupersededProposal = (): void => {
   }
 };
 
+/** Stop observing or accepting corrections once a privacy mode suppresses persistence. */
+const stopWatchForPrivateMode = (): boolean => {
+  if (isPersistenceAllowed()) {
+    return false;
+  }
+  const hadPendingState =
+    activeWatch !== null ||
+    recentlyLapsedProposal !== null ||
+    getAppState().autoLearn.proposal !== null ||
+    visibleProposalId !== null;
+  if (!hadPendingState) {
+    return true;
+  }
+  activeWatch = null;
+  recentlyLapsedProposal = null;
+  clearAutoLearnProposal();
+  dismissSupersededProposal();
+  return true;
+};
+
+/** True once this watch no longer owns the field, so its samples stop counting. */
+const watchIsInactive = (snapshot: WatchSnapshot): boolean =>
+  activeWatch !== snapshot || stopWatchForPrivateMode();
+
+/**
+ * Records the sample as the baseline when it is the first one that can be
+ * trusted, and keeps looking for a later paste.
+ *
+ * A read taken before the dictation lands is indistinguishable from one taken
+ * straight after it by containment alone, so the sample is only latched once
+ * the field is seen to hold the dictated text, and a later sample holding more
+ * copies of it than the latched one means the capture raced the paste and the
+ * baseline moves to that later read. Without the second rule, dictating the
+ * same sentence into the same field twice latches the pre-paste text, and the
+ * correction to the second copy is then read as an edit to unrelated text and
+ * never learned.
+ *
+ * A failed read is expected rather than fatal: the native command rejects on a
+ * timeout, which is the normal outcome while the target app is busy inserting.
+ * The capture spends its remaining attempts instead of ending early, because
+ * the settled-poll fallback cannot cover the same gap. It only sees samples
+ * from at least one poll after the field went quiet, by which time a fast
+ * correction has already replaced the dictation.
+ *
+ * The passes recurse rather than loop over an await: each one is separated from
+ * the last by a fixed interval, and a timer that measured the target app after
+ * it settled has no reason to be measured twice at once.
+ */
+const latchBaseline = (snapshot: WatchSnapshot, fieldText: string): void => {
+  const occurrences = countDictationOccurrences(snapshot.text, fieldText);
+  const isNewerPaste =
+    !snapshot.baselineText || occurrences > snapshot.baselineOccurrences;
+  if (occurrences === 0 || !isNewerPaste) return;
+  snapshot.baselineText = fieldText;
+  snapshot.baselineOccurrences = occurrences;
+};
+
+const captureOnce = async (snapshot: WatchSnapshot): Promise<void> => {
+  try {
+    const fieldText = await readFieldText();
+    if (watchIsInactive(snapshot)) return;
+    if (fieldText) latchBaseline(snapshot, fieldText);
+  } catch (error) {
+    stopWatchForPrivateMode();
+    getLogger().warning(`Edit watch baseline capture failed: ${error}`);
+  }
+};
+
+const captureBaseline = async (
+  snapshot: WatchSnapshot,
+  attemptsLeft = BASELINE_CAPTURE_ATTEMPTS,
+): Promise<void> => {
+  if (watchIsInactive(snapshot)) {
+    return;
+  }
+  await captureOnce(snapshot);
+
+  await delayed(BASELINE_CAPTURE_INTERVAL_MS);
+  if (attemptsLeft > 1) {
+    await captureBaseline(snapshot, attemptsLeft - 1);
+  }
+};
+
 /**
  * Starts watching the target app for corrections after a dictation was
  * inserted. Replaces any previous snapshot; a no-op when the feature is off.
@@ -357,8 +388,16 @@ export const beginEditWatch = (text: string): void => {
   // Claimed before the snapshot exists, so a dictation that starts no watch at
   // all still counts as a later one for the lapsed-proposal record.
   const id = claimWatchId();
+  // A new dictation starts a new question. The held term belongs to the watch
+  // that proposed it, so it is dropped here rather than left for the accept
+  // path to compare against: nothing the user is now looking at refers to it.
+  recentlyLapsedProposal = null;
+  // A new dictation supersedes the previous prompt even when no new watch will
+  // start. In particular, private modes must not leave an actionable stale
+  // proposal on the pill.
+  dismissSupersededProposal();
   const normalized = text.trim();
-  if (!normalized || !isFeatureEnabled()) {
+  if (!normalized || !isFeatureEnabled() || !isPersistenceAllowed()) {
     activeWatch = null;
     return;
   }
@@ -375,11 +414,6 @@ export const beginEditWatch = (text: string): void => {
     settledAt: 0,
   };
   activeWatch = snapshot;
-  // A new dictation starts a new question. The held term belongs to the watch
-  // that proposed it, so it is dropped here rather than left for the accept
-  // path to compare against: nothing the user is now looking at refers to it.
-  recentlyLapsedProposal = null;
-  dismissSupersededProposal();
   // Fire and forget. captureBaseline swallows its own errors, so this cannot
   // surface as an unhandled rejection.
   void captureBaseline(snapshot);
@@ -413,6 +447,9 @@ export const endEditWatch = (): void => {
 };
 
 const isWatchActive = (): boolean => {
+  if (stopWatchForPrivateMode()) {
+    return false;
+  }
   if (!activeWatch) {
     return false;
   }
@@ -528,14 +565,16 @@ export const pollEditWatch = async (): Promise<void> => {
 
   try {
     const fieldText = await readFieldText();
-    if (!fieldText) {
-      return;
-    }
 
     // A dictation can land while this poll is in flight, which replaces the
     // watch and clears any proposal. Drop the stale sample rather than
-    // proposing against a dictation the user has already moved past.
-    if (activeWatch !== snapshot) {
+    // proposing against a dictation the user has already moved past. Check
+    // privacy before interpreting even an empty read; a private-mode transition
+    // must stop the watch regardless of what the accessibility call returned.
+    if (activeWatch !== snapshot || stopWatchForPrivateMode()) {
+      return;
+    }
+    if (!fieldText) {
       return;
     }
 
@@ -607,11 +646,15 @@ export const pollEditWatch = async (): Promise<void> => {
     });
     await proposeAutoLearnTerm(term);
   } catch (error) {
+    stopWatchForPrivateMode();
     getLogger().warning(`Edit watch poll failed: ${error}`);
   }
 };
 
 export const acceptAutoLearnProposal = async (): Promise<void> => {
+  if (stopWatchForPrivateMode()) {
+    return;
+  }
   const proposal = getAppState().autoLearn.proposal;
   if (!proposal) {
     // The TTL expired while the click was still in flight. The user answered a
@@ -640,7 +683,9 @@ export const acceptAutoLearnProposal = async (): Promise<void> => {
     recentlyLapsedProposal = null;
     // The prompt has been answered; nothing on the pill refers to it now.
     clearVisibleProposalId();
-    await createGlossaryTerms([lapsed.term]);
+    await createGlossaryTerms([lapsed.term], undefined, {
+      requiresPersistence: true,
+    });
     return;
   }
 
@@ -648,10 +693,13 @@ export const acceptAutoLearnProposal = async (): Promise<void> => {
   recentlyLapsedProposal = null;
   clearVisibleProposalId();
   clearAutoLearnProposal();
-  await createGlossaryTerms([term]);
+  await createGlossaryTerms([term], undefined, { requiresPersistence: true });
 };
 
 export const rejectAutoLearnProposal = (): void => {
+  if (stopWatchForPrivateMode()) {
+    return;
+  }
   const proposal = getAppState().autoLearn.proposal;
   if (!proposal) {
     return;

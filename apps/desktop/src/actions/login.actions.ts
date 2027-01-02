@@ -3,7 +3,11 @@ import { getAuthRepo, getMemberRepo } from "../repos";
 import type { LoginMode } from "../state/login.state";
 import { getAppState, produceAppState } from "../store";
 import { registerMembers } from "../utils/app.utils";
-import { validateEmail } from "../utils/login.utils";
+import {
+  validateConfirmPassword,
+  validateEmail,
+  validatePassword,
+} from "../utils/login.utils";
 
 const tryInit = async () => {
   const repo = getMemberRepo();
@@ -11,6 +15,15 @@ const tryInit = async () => {
   const member = await repo.getMyMember().catch(() => null);
   produceAppState((state) => {
     registerMembers(state, listify(member));
+  });
+};
+
+export const setMode = (mode: LoginMode): void => {
+  produceAppState((state) => {
+    state.login.mode = mode;
+    state.login.status = "idle";
+    state.login.hasSubmittedRegistration = false;
+    state.login.errorMessage = "";
   });
 };
 
@@ -41,8 +54,8 @@ export const submitSignUp = async (): Promise<void> => {
   const state = getAppState();
 
   const emailValidation = validateEmail(state);
-  const passwordValidation = validateEmail(state);
-  const confirmPasswordValidation = validateEmail(state);
+  const passwordValidation = validatePassword(state);
+  const confirmPasswordValidation = validateConfirmPassword(state);
   const isInvalid =
     emailValidation || passwordValidation || confirmPasswordValidation;
 
@@ -93,15 +106,6 @@ export const submitResetPassword = async (): Promise<void> => {
   } finally {
     setMode("passwordResetSent");
   }
-};
-
-export const setMode = (mode: LoginMode): void => {
-  produceAppState((state) => {
-    state.login.mode = mode;
-    state.login.status = "idle";
-    state.login.hasSubmittedRegistration = false;
-    state.login.errorMessage = "";
-  });
 };
 
 export const signOut = async (): Promise<void> => {

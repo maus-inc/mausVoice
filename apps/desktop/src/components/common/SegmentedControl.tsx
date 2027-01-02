@@ -1,6 +1,6 @@
 import { Box, Tab, Tabs } from "@mui/material";
 import { motion, useReducedMotion } from "framer-motion";
-import { SyntheticEvent, useId } from "react";
+import { SyntheticEvent, useId, type Ref } from "react";
 import { springSnappy } from "../../styles/motion";
 
 export type SegmentedControlOption<Value extends string> = {
@@ -16,6 +16,8 @@ export type SegmentedControlProps<Value extends string> = {
   options: SegmentedControlOption<Value>[];
   onChange: (value: Value) => void;
   ariaLabel?: string;
+  /** Optional handle for restoring focus to the selected tab after an overlay. */
+  containerRef?: Ref<HTMLDivElement>;
   allowReselect?: boolean;
   /**
    * Horizontal placement of the track within its flex-column container.
@@ -64,6 +66,7 @@ export const SegmentedControl = <Value extends string>({
   options,
   onChange,
   ariaLabel,
+  containerRef,
   allowReselect = false,
   align = "start",
 }: SegmentedControlProps<Value>) => {
@@ -120,6 +123,7 @@ export const SegmentedControl = <Value extends string>({
 
   return (
     <Box
+      ref={containerRef}
       sx={{
         display: "inline-flex",
         // Overrides the parent Stack's `alignItems`, so the track can centre

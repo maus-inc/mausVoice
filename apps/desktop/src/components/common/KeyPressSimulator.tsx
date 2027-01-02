@@ -10,6 +10,7 @@ import {
 import { Keycap3d } from "./Keycap3d";
 import { getKeycapFace } from "./keycap-face";
 import { keycapIdentities } from "./keycap-identities";
+import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
 
 export type KeyPressSimulatorProps = {
   keys: string[];
@@ -46,7 +47,7 @@ export const KeyPressSimulator = ({ keys }: KeyPressSimulatorProps) => {
             sx={{
               display: "inline-flex",
               borderRadius: 2,
-              outline: isPressed ? "2px solid" : "none",
+              outline: isPressed ? `${FOCUS_OUTLINE_WIDTH} solid` : "none",
               outlineColor: allPressed ? "success.main" : "text.secondary",
               outlineOffset: 2,
               ...(isPressed && {

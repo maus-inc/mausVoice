@@ -6,6 +6,9 @@ import type { Term } from "@maus-inc/types";
 import { getTermRepo } from "../repos";
 import { trackDictionaryMutation } from "./dictionary-mutations";
 
+// "saved" means the latest *confirmed* response in this lane. A rejected
+// native call may nevertheless commit, even after a later operation starts;
+// rollback to this value is not authoritative reconciliation.
 type Lane = { saved: Term | null; tail: Promise<void> };
 const lanes = new Map<string, Lane>();
 
@@ -89,13 +92,17 @@ export const createDictionaryTerm = (
   enqueue(
     term,
     async (lane, lease) => {
+      let created: Term;
       try {
-        const created = await getTermRepo().createTerm(term, lease);
-        lane.saved = created;
-        onSuccess(created);
+        created = await getTermRepo().createTerm(term, lease);
       } catch (error) {
         onFailure(error);
+        return;
       }
+      // The database write already succeeded. A later UI/checklist callback
+      // error must not be reported as a failed insert and roll it back locally.
+      lane.saved = created;
+      onSuccess(created);
     },
     null,
     existingLease,

@@ -17,7 +17,14 @@ import {
   Typography,
 } from "@mui/material";
 import { OpenRouterProviderRouting as ProviderRoutingType } from "@maus-inc/types";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import {
   getOpenRouterConfigForKey,
@@ -28,6 +35,7 @@ import { usePrefersReducedMotion } from "../../hooks/reduced-motion.hooks";
 import { useAppStore } from "../../store";
 import { cssTransition, duration } from "../../styles/motion";
 import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
+import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
 
 const useReducedCollapseTimeout = (): number | "auto" =>
   usePrefersReducedMotion() ? 0 : "auto";
@@ -111,6 +119,7 @@ const ProviderAddControl = ({
   onAddProvider: (slug: string) => void;
 }) => {
   const intl = useIntl();
+  const labelId = useId();
   const barSx = useSkeletonBarSx();
   if (!hasLoadedProviders && providersStatus === "loading") {
     return (
@@ -138,11 +147,11 @@ const ProviderAddControl = ({
   if (availableToAdd.length === 0) return null;
   return (
     <FormControl size="small" sx={{ minWidth: 200 }}>
-      <InputLabel id="add-provider-label">
+      <InputLabel id={labelId}>
         <FormattedMessage defaultMessage="Add provider" />
       </InputLabel>
       <Select
-        labelId="add-provider-label"
+        labelId={labelId}
         value=""
         label={<FormattedMessage defaultMessage="Add provider" />}
         onChange={(e) => onAddProvider(e.target.value)}
@@ -170,6 +179,8 @@ export const OpenRouterProviderRouting = ({
 }: OpenRouterProviderRoutingProps) => {
   const [expanded, setExpanded] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState(false);
+  const savingRef = useRef(false);
   const collapseTimeout = useReducedCollapseTimeout();
 
   // Get providers from state
@@ -219,6 +230,12 @@ export const OpenRouterProviderRouting = ({
     return `${names.slice(0, 2).join(", ")} +${names.length - 2}`;
   }, [providerOrder, getProviderName]);
 
+  // A disabled row cannot save, so leaving its panel open would offer
+  // controls that look actionable and silently drop every edit.
+  useEffect(() => {
+    if (disabled) setExpanded(false);
+  }, [disabled]);
+
   const handleToggleExpand = useCallback(() => {
     if (!disabled) {
       setExpanded((prev) => !prev);
@@ -227,14 +244,23 @@ export const OpenRouterProviderRouting = ({
 
   const saveRouting = useCallback(
     async (newRouting: ProviderRoutingType) => {
+      // Pointer events are suppressed while saving, but keyboard activation
+      // can still reach the controls. Guard the write itself as well.
+      if (savingRef.current || disabled) return;
+      savingRef.current = true;
+      setSaveError(false);
       setSaving(true);
       try {
         await updateOpenRouterProviderRouting(apiKeyId, newRouting);
+      } catch {
+        // The write gate can reject before the API-key action reports an error.
+        setSaveError(true);
       } finally {
+        savingRef.current = false;
         setSaving(false);
       }
     },
-    [apiKeyId],
+    [apiKeyId, disabled],
   );
 
   const handleAddProvider = useCallback(
@@ -321,7 +347,7 @@ export const OpenRouterProviderRouting = ({
           textAlign: "left",
           borderRadius: 1,
           "&:focus-visible": {
-            outline: "2px solid",
+            outline: `${FOCUS_OUTLINE_WIDTH} solid`,
             outlineColor: "primary.main",
             outlineOffset: 2,
           },
@@ -373,6 +399,8 @@ export const OpenRouterProviderRouting = ({
       <Collapse in={expanded} timeout={collapseTimeout}>
         <Paper
           variant="outlined"
+          aria-busy={saving || undefined}
+          aria-disabled={saving || disabled || undefined}
           sx={{
             mt: 1,
             p: 2,
@@ -381,6 +409,11 @@ export const OpenRouterProviderRouting = ({
           }}
         >
           <Stack spacing={2.5}>
+            {saveError && (
+              <Typography role="alert" variant="body2" color="error">
+                <FormattedMessage defaultMessage="Couldn't save routing. Please try again." />
+              </Typography>
+            )}
             {/* Provider Priority */}
             <Box>
               <Typography

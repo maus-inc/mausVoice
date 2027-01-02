@@ -55,14 +55,27 @@ it("blocks duplicate saves, edits and dismissal while pending and permits retry"
         ),
       ),
     );
+    const save = button("Save");
     act(() => {
-      button("Save").click();
-      button("Save").click();
+      save.focus();
+      save.click();
+      save.click();
       button("Cancel").click();
     });
     expect(mocks.save).toHaveBeenCalledTimes(1);
     expect(getAppState().settings.dictationLanguageDialogOpen).toBe(true);
-    expect(button("Save").getAttribute("aria-busy")).toBe("true");
+    expect(save.disabled).toBe(false);
+    expect(save.getAttribute("aria-disabled")).toBe("true");
+    expect(save.getAttribute("aria-busy")).toBe("true");
+    expect(document.activeElement).toBe(save);
+    act(() => {
+      save.click();
+      save.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    });
+    expect(mocks.save).toHaveBeenCalledTimes(1);
+    expect(getAppState().settings.dictationLanguageDialogOpen).toBe(true);
     expect(button("Add language").disabled).toBe(true);
     expect(
       document
@@ -76,7 +89,9 @@ it("blocks duplicate saves, edits and dismissal while pending and permits retry"
     expect(document.querySelector('[role="alert"]')?.textContent).toContain(
       "Some changes may be saved",
     );
-    await act(async () => button("Save").click());
+    expect(save.getAttribute("aria-disabled")).toBeNull();
+    expect(document.activeElement).toBe(save);
+    await act(async () => save.click());
     expect(mocks.save).toHaveBeenCalledTimes(2);
     expect(getAppState().settings.dictationLanguageDialogOpen).toBe(false);
   } finally {

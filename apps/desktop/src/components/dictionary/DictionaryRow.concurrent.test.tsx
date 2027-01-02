@@ -27,7 +27,7 @@ vi.mock("../../repos", () => ({
   }),
 }));
 vi.mock("../../actions/app.actions", () => ({
-  showErrorSnackbar: mocks.error,
+  showSnackbar: mocks.error,
 }));
 vi.mock("react-intl", async (importOriginal) => {
   const { reactIntlWithIdsModule } =
@@ -163,7 +163,7 @@ it("preserves an uncommitted draft in the other field when a save fails", async 
   }
 });
 
-it("rolls back to the last persisted term if two queued saves fail", async () => {
+it("rolls back to the last confirmed term if two queued saves fail", async () => {
   const first = deferred(),
     second = deferred();
   mocks.update
@@ -198,7 +198,7 @@ it("rolls back to the last persisted term if two queued saves fail", async () =>
   }
 });
 
-it("waits for a pending save before deleting, and restores the persisted version if both fail", async () => {
+it("waits for a pending save before deleting, and restores the last confirmed version if both reject", async () => {
   const first = deferred(),
     removal = deferred();
   mocks.update.mockReturnValue(first.promise);
@@ -355,6 +355,102 @@ it("does not delete an optimistic glossary entry before its creation finishes", 
     expect(mocks.remove).toHaveBeenCalledTimes(1);
   } finally {
     creation.resolve();
+    close();
+  }
+});
+
+it("characterizes a committed edit whose response is lost", async () => {
+  let persisted = { ...original };
+  mocks.update.mockImplementation(async (term: Term) => {
+    persisted = { ...term };
+    throw new Error("response lost");
+  });
+  const { host, close } = await mount();
+  try {
+    const source = host.querySelector<HTMLInputElement>(
+      'input[aria-label="Original"]',
+    )!;
+    edit(source, "committed edit");
+    await act(async () => source.blur());
+    await vi.waitFor(() => expect(mocks.error).toHaveBeenCalled());
+    expect(mocks.error).toHaveBeenCalledWith(
+      "Dictionary change not confirmed. It may already have happened or may happen later.",
+      { mode: "error", duration: 12_000 },
+    );
+    // A rejected response is not proof of rollback. This characterization
+    // captures the current mismatch; it is not safe recovery or a retry test.
+    expect(persisted.sourceValue).toBe("committed edit");
+    expect(getAppState().termById.a.sourceValue).toBe("before");
+    expect(source.value).toBe("before");
+  } finally {
+    close();
+  }
+});
+
+it("characterizes a committed deletion whose response is lost", async () => {
+  let persisted: Term | null = { ...original };
+  mocks.remove.mockImplementation(async () => {
+    persisted = null;
+    throw new Error("response lost");
+  });
+  const { host, close } = await mount();
+  try {
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>("[data-dictionary-delete]")!
+        .click(),
+    );
+    await vi.waitFor(() => expect(mocks.error).toHaveBeenCalled());
+    expect(mocks.error).toHaveBeenCalledWith(
+      "Dictionary change not confirmed. It may already have happened or may happen later.",
+      { mode: "error", duration: 12_000 },
+    );
+    // The restored optimistic row is not evidence the database retained it.
+    expect(persisted).toBeNull();
+    expect(getAppState().dictionary.termIds).toEqual(["a"]);
+    expect(host.querySelector('[data-dictionary-row="a"]')).not.toBeNull();
+  } finally {
+    close();
+  }
+});
+
+it("characterizes a rejected edit arriving after a newer confirmed edit", async () => {
+  let persisted = { ...original };
+  let deliverFirst!: () => void;
+  mocks.update
+    .mockImplementationOnce(async (term: Term) => {
+      const delayed = { ...term };
+      deliverFirst = () => {
+        persisted = delayed;
+      };
+      throw new Error("transport response lost before delivery");
+    })
+    .mockImplementationOnce(async (term: Term) => {
+      persisted = { ...term };
+      return term;
+    });
+  const { host, close } = await mount();
+  try {
+    let source = host.querySelector<HTMLInputElement>(
+      'input[aria-label="Original"]',
+    )!;
+    edit(source, "first edit");
+    await act(async () => source.blur());
+    await vi.waitFor(() => expect(mocks.error).toHaveBeenCalled());
+    source = host.querySelector<HTMLInputElement>(
+      'input[aria-label="Original"]',
+    )!;
+    edit(source, "second edit");
+    await act(async () => source.blur());
+    await vi.waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(2));
+    expect(persisted.sourceValue).toBe("second edit");
+    expect(getAppState().termById.a.sourceValue).toBe("second edit");
+    // Model an older request arriving after its rejected response. The queue
+    // orders promises, not execution of detached native work.
+    deliverFirst();
+    expect(persisted.sourceValue).toBe("first edit");
+    expect(getAppState().termById.a.sourceValue).toBe("second edit");
+  } finally {
     close();
   }
 });

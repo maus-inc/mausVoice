@@ -11,10 +11,12 @@ import { FormattedMessage } from "react-intl";
 import { produceAppState, useAppStore } from "../../store";
 import { cssTransition } from "../../styles/motion";
 import {
+  compactDialogTitleSx,
   DialogTitleWithClose,
   useDialogTitleId,
 } from "../common/DialogTitleWithClose";
 import { AIPostProcessingConfiguration } from "./AIPostProcessingConfiguration";
+import { compactDialogPaperSx } from "../../styles/viewport";
 
 /**
  * Reads whether the dialog body has more content below the fold.
@@ -135,11 +137,23 @@ export const AIPostProcessingDialog = () => {
       maxWidth="sm"
       fullWidth
       aria-labelledby={titleId}
+      slotProps={{
+        paper: {
+          sx: compactDialogPaperSx({
+            container: { "& [data-api-key-id]": { p: 0.5 } },
+          }),
+        },
+      }}
     >
-      <DialogTitleWithClose onClose={handleClose} titleId={titleId}>
+      <DialogTitleWithClose
+        onClose={handleClose}
+        titleId={titleId}
+        sx={compactDialogTitleSx}
+      >
         <FormattedMessage defaultMessage="AI post processing" />
       </DialogTitleWithClose>
       <Box
+        data-post-processing-body
         sx={{
           position: "relative",
           display: "flex",
@@ -148,7 +162,14 @@ export const AIPostProcessingDialog = () => {
           minHeight: 0,
         }}
       >
-        <DialogContent ref={attachScroller} onScroll={sync} dividers>
+        <DialogContent
+          ref={attachScroller}
+          onScroll={sync}
+          dividers
+          role="region"
+          aria-labelledby={titleId}
+          tabIndex={0}
+        >
           <PostProcessingDialogBody attachBody={attachBody} />
         </DialogContent>
         <Box

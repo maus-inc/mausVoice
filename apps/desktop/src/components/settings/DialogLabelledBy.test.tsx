@@ -182,5 +182,20 @@ describe("settings dialogs announce their title", () => {
     const label = document.getElementById(labelledBy)!;
     expect(label.querySelector("button")).toBeNull();
     expect(document.querySelectorAll(`[id="${labelledBy}"]`)).toHaveLength(1);
+    const controls = Array.from(dialog.querySelectorAll('[role="combobox"]'));
+    expect(controls).toHaveLength(2);
+    expect(
+      controls.map(
+        (control) =>
+          document.getElementById(control.getAttribute("aria-labelledby") ?? "")
+            ?.textContent,
+      ),
+    ).toEqual(["Style", "Language"]);
+    expect(
+      Array.from(dialog.querySelectorAll("button")).map(
+        (button) =>
+          button.getAttribute("aria-label") ?? button.textContent?.trim(),
+      ),
+    ).toEqual(["Close", "Cancel", "Choose file"]);
   });
 });

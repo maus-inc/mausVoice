@@ -95,11 +95,32 @@ describe("DictionaryPage loading, empty, and error states", () => {
     expect(
       container.querySelector('[data-testid="dictionary-list-skeleton"]'),
     ).toBeNull();
-    expect(container.textContent).toContain("No dictionary terms yet");
+    expect(container.textContent).toContain("Teach mausVoice your vocabulary");
+    expect(container.textContent).toContain(
+      "Add names and terms it may mishear",
+    );
+    expect(container.textContent).not.toContain("It's quiet in here");
     expect(
-      container.querySelector('[data-empty-art="dictionary"]'),
-    ).not.toBeNull();
+      container
+        .querySelector("[data-dictionary-empty-illustration]")
+        ?.getAttribute("aria-hidden"),
+    ).toBe("true");
+    expect(
+      container.querySelectorAll("button[data-dictionary-add]"),
+    ).toHaveLength(1);
+    expect(
+      container.querySelector<HTMLButtonElement>("button[data-dictionary-add]")
+        ?.textContent,
+    ).toContain("Add term");
+
     expect(getAppState().dictionary.status).toBe("success");
+
+    await act(async () => {
+      container
+        .querySelector<HTMLButtonElement>("button[data-dictionary-add]")
+        ?.click();
+    });
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
   });
 
   it("opens the add-term dialog from the empty state", async () => {
@@ -110,9 +131,10 @@ describe("DictionaryPage loading, empty, and error states", () => {
       await Promise.resolve();
     });
 
-    const addTerm = Array.from(container.querySelectorAll("button")).find(
-      (button) => button.textContent?.trim() === "Add a term",
+    const addTerm = container.querySelector<HTMLButtonElement>(
+      "button[data-dictionary-add]",
     );
+    expect(addTerm?.textContent?.trim()).toBe("Add term");
     expect(addTerm).toBeDefined();
 
     await act(async () => {
@@ -154,6 +176,7 @@ describe("DictionaryPage loading, empty, and error states", () => {
       await retryLoad.promise;
     });
 
-    expect(container.textContent).toContain("No dictionary terms yet");
+    expect(container.textContent).toContain("Teach mausVoice your vocabulary");
+    expect(container.textContent).not.toContain("It's quiet in here");
   });
 });

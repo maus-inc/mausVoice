@@ -69,16 +69,31 @@ describe("BouncyTooltip", () => {
     return wrapper;
   };
 
-  it("wears the app design language: neutral paper on the surface ladder, never an inverted slab", async () => {
+  it("exposes only visible guidance to assistive technology", async () => {
+    const wrapper = await renderTooltip(false);
+    expect(wrapper.getAttribute("aria-hidden")).toBe("true");
+    await renderTooltip(true);
+    expect(wrapper.getAttribute("aria-hidden")).toBe("false");
+    await renderTooltip(false);
+    expect(wrapper.getAttribute("aria-hidden")).toBe("true");
+  });
+
+  it("wears the tooltip paint in both schemes, never MUI's primary/contrastText inversion", async () => {
     const wrapper = await renderTooltip(true);
     const css = cssForSubtree(wrapper);
 
-    // Paper face comes from level1 with primary text, exactly like the
-    // toast/header treatments. The old primary.main/contrastText inversion
-    // must stay gone — it fought both color schemes.
-    expect(css).toContain("background-color:var(--app-palette-level1)");
-    expect(css).toContain("color:var(--app-palette-text-primary)");
-    expect(css).toContain("border-bottom:8px solid var(--app-palette-level1)");
+    // The face comes from the `tooltipBg` / `tooltipFg` pair, the same paint
+    // the MUI tooltips and the slider value bubble wear. It is a palette token
+    // rather than a computed pair because the schemes need opposite answers:
+    // light inverts to ink, because white is the top of its ladder and the card
+    // underneath is already white, while dark climbs to `level3`. The old
+    // primary.main/contrastText inversion must stay gone: it fought both
+    // schemes by taking its text from a role that does not flip with the body.
+    expect(css).toContain("background-color:var(--app-palette-tooltipBg)");
+    expect(css).toContain("color:var(--app-palette-tooltipFg)");
+    expect(css).toContain(
+      "border-bottom:8px solid var(--app-palette-tooltipBg)",
+    );
     expect(css).not.toContain("primary-contrastText");
     // The hairline ring and the two-stop lift come from the tooltip token, so
     // every layer reads a registered colour and the bubble fades with the

@@ -10,6 +10,7 @@ import {
 } from "../../actions/transcriptions.actions";
 import { INITIAL_APP_STATE } from "../../state/app.state";
 import { produceAppState, setAppState } from "../../store";
+import { dialogAccessibleTitle } from "../../../test/helpers/dialog-accessibility";
 
 const mocks = vi.hoisted(() => ({
   importAudioFile: vi.fn().mockResolvedValue(undefined),
@@ -308,6 +309,9 @@ describe("Retranscribe style availability", () => {
     await act(async () => {
       root?.render(createElement(RetranscribeDialog));
     });
+    const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]');
+    if (!dialog) throw new Error("Retranscribe dialog was not rendered");
+    expect(dialogAccessibleTitle(dialog)).toBe("Retranscribe");
   };
 
   it("shows styles even while post-processing is disabled via fast path", async () => {

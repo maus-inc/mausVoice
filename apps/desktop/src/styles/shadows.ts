@@ -72,6 +72,11 @@ export const shadowRecipes = {
     light: `inset 0 1px 0 ${highlight(0.28)}, inset 0 2px 0 ${highlight(0.08)}`,
     dark: `inset 0 1px 0 ${highlight(0.08)}, inset 0 2px 0 ${highlight(0.03)}`,
   },
+  /** The 1px lift under the elastic slider's thumb. */
+  sliderThumb: {
+    light: `0 1px 3px ${ink(0.25)}`,
+    dark: `0 1px 3px ${darkInk(0.45)}`,
+  },
   /**
    * Restrained layered elevation. The light scheme uses neutral ink and a
    * lighter drop than the dark scheme. The state layers share a structure.
@@ -232,6 +237,7 @@ const shadows = (
     ["--app-shadow-raised", "raised"],
     ["--app-shadow-title-bar", "titleBar"],
     ["--app-shadow-switch-thumb", "switchThumb"],
+    ["--app-shadow-slider-thumb", "sliderThumb"],
     ["--app-shadow-switch-track", "switchTrack"],
     ["--app-shadow-switch-track-checked", "switchTrackChecked"],
     ["--app-shadow-keycap", "keycap"],
@@ -327,6 +333,11 @@ export const switchTrack = {
   lightChecked: shadowVar("--app-shadow-switch-track-checked", "light"),
   dark: shadowVar("--app-shadow-switch-track", "dark"),
   darkChecked: shadowVar("--app-shadow-switch-track-checked", "dark"),
+} as const;
+
+export const sliderThumb = {
+  light: shadowVar("--app-shadow-slider-thumb", "light"),
+  dark: shadowVar("--app-shadow-slider-thumb", "dark"),
 } as const;
 
 export const hairline = {

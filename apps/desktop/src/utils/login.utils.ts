@@ -29,7 +29,11 @@ export const validateConfirmPassword = (state: AppState): string | null => {
   const confirmPassword = state.login.confirmPassword;
   const password = state.login.password;
 
-  if (confirmPassword.length === 0 || confirmPassword === password) {
+  if (password.length > 0 && confirmPassword.length === 0) {
+    return getIntl().formatMessage({ defaultMessage: "Confirm your password" });
+  }
+
+  if (confirmPassword === password) {
     return null;
   }
 

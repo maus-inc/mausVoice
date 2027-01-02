@@ -55,6 +55,8 @@ import {
   DialogTitleWithClose,
   useDialogTitleId,
 } from "../common/DialogTitleWithClose";
+import { compactDialogQuery, containerQuery } from "../../styles/viewport";
+import { OVERLAY_RADIUS } from "../../styles/overlay";
 
 const languageOptions = (
   [
@@ -296,7 +298,46 @@ const ImportAudioDialog = ({
       maxWidth="xs"
       fullWidth
       aria-labelledby={importDialogTitleId}
-      slotProps={{ paper: { sx: chromeDialogPaperSx } }}
+      slotProps={{
+        paper: {
+          sx: (theme) => ({
+            ...(typeof chromeDialogPaperSx === "function"
+              ? chromeDialogPaperSx(theme)
+              : {}),
+            containerType: "inline-size",
+            [compactDialogQuery]: {
+              m: 1.5,
+              width: "calc(100% - 24px)",
+              maxHeight: "calc(100% - 24px)",
+            },
+            [containerQuery(340)]: {
+              "& .MuiDialogTitle-root": {
+                px: 1.5,
+                overflowWrap: "anywhere",
+              },
+              "& .MuiDialogContent-root": {
+                flex: "0 0 auto",
+                overflow: "visible",
+                minWidth: 0,
+                px: 1.5,
+              },
+              "& .MuiDialogActions-root": {
+                display: "flex",
+                flexWrap: "wrap",
+                gap: 1,
+                justifyContent: "space-between",
+                px: 1.5,
+                py: 1,
+                "& > :not(style) ~ :not(style)": { ml: 0 },
+                "& > .MuiButton-root": {
+                  minWidth: 0,
+                  whiteSpace: "normal",
+                },
+              },
+            },
+          }),
+        },
+      }}
     >
       <DialogTitleWithClose onClose={onClose} titleId={importDialogTitleId}>
         <FormattedMessage defaultMessage="Import audio" />
@@ -455,7 +496,7 @@ export default function TranscriptionsPage() {
               startIcon={<FileUp size={14} strokeWidth={2} />}
               onClick={() => setImportDialogOpen(true)}
               disabled={isImporting}
-              sx={{ textTransform: "none", borderRadius: 999 }}
+              sx={{ textTransform: "none", borderRadius: OVERLAY_RADIUS.pill }}
             >
               <FormattedMessage defaultMessage="Import audio" />
             </Button>

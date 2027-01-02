@@ -1,5 +1,6 @@
 import { Box } from "@mui/material";
 import { useMemo } from "react";
+import { OVERLAY_RADIUS } from "../../styles/overlay";
 
 type AudioWaveformBarsProps = {
   values: number[];
@@ -37,7 +38,7 @@ export const AudioWaveformBars = ({
             sx={(theme) => ({
               flex: "0 0 auto",
               width: `${barWidth}px`,
-              borderRadius: 999,
+              borderRadius: OVERLAY_RADIUS.pill,
               height: `${Math.round(28 + value * 56)}%`,
               backgroundColor: played
                 ? theme.vars?.palette.primary.main

@@ -6,9 +6,14 @@ import {
   type SxProps,
   type Theme,
 } from "@mui/material";
+import type { SystemStyleObject } from "@mui/system";
 import type { ReactNode } from "react";
 import { useId } from "react";
 import { useIntl } from "react-intl";
+import {
+  compactDialogQuery,
+  compactDialogTightQuery,
+} from "../../styles/viewport";
 
 type DialogTitleWithCloseProps = {
   onClose: () => void;
@@ -28,6 +33,29 @@ type DialogTitleWithCloseProps = {
 };
 
 export const useDialogTitleId = (): string => useId();
+
+/**
+ * Title metrics the settings dialogs use while they fill a compact window, so a
+ * long title keeps its close button reachable at both compact heights.
+ */
+export const compactDialogTitleSx: SystemStyleObject<Theme> = {
+  [compactDialogQuery]: {
+    px: 2,
+    pt: 1,
+    pb: 0.5,
+    fontSize: (theme: Theme) => theme.typography.titleMedium?.fontSize ?? 17,
+    lineHeight: (theme: Theme) =>
+      theme.typography.titleMedium?.lineHeight ?? 1.35,
+  },
+  [compactDialogTightQuery]: {
+    px: 1.5,
+    pt: 0.5,
+    pb: 0.5,
+    fontSize: (theme: Theme) => theme.typography.titleSmall?.fontSize ?? 15,
+    lineHeight: (theme: Theme) =>
+      theme.typography.titleSmall?.lineHeight ?? 1.35,
+  },
+};
 
 export const DialogTitleWithClose = ({
   onClose,

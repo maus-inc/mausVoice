@@ -20,6 +20,12 @@ import { AppViewport } from "../components/root/AppViewport";
 import { RootConfetti } from "../components/root/RootConfetti";
 import { RootDialogs } from "../components/root/RootDialogs";
 import { ClearLocalDataDialog } from "../components/settings/ClearLocalDataDialog";
+import { ChangelogDialog } from "../components/root/ChangelogDialog";
+import { GpuMigrationDialog } from "../components/root/GpuMigrationDialog";
+import { ToolPermissionPrompt } from "../components/common/ToolPermissionPrompt";
+import type { ToolPermission } from "@maus-inc/types";
+import { ElevationDeclinedDialog } from "../components/root/ElevationDeclinedDialog";
+import { UpdateDialog } from "../components/root/UpdateDialog";
 import { SnackbarEmitter } from "../components/root/SnackbarEmitter";
 import { PendingHistoryAnnouncer } from "../components/transcriptions/PendingHistoryRow";
 import { VoiceTypingTipSideEffects } from "../components/root/VoiceTypingTipSideEffects";
@@ -90,11 +96,14 @@ const PreviewToolbar = () => {
 
   return (
     <Stack
+      data-preview-toolbar
       sx={{
         position: "fixed",
         right: (theme) => theme.spacing(2),
         bottom: (theme) => theme.spacing(2),
-        zIndex: "tooltip",
+        // Keep preview-only controls behind modal surfaces so they cannot cover
+        // dialog actions in captures or steal interaction from the real UI.
+        zIndex: (theme) => theme.zIndex.modal - 2,
         maxWidth: (theme) => `calc(100vw - ${theme.spacing(4)})`,
         alignItems: "flex-end",
         gap: 1,
@@ -191,8 +200,39 @@ const PreviewToolbar = () => {
  * Root's window, microphone, sidecar, permission polling, and native startup
  * effects while retaining production dialogs, snackbar feedback, and pages.
  */
+const CAPTURE_PERMISSION: ToolPermission = {
+  id: "capture",
+  toolId: "run_terminal_command",
+  params: { command: "ls -la" },
+  status: "pending",
+  conversationId: "capture",
+  createdAt: 0,
+};
+
+const CaptureToolPermission = () => (
+  <ToolPermissionPrompt
+    permission={CAPTURE_PERMISSION}
+    onAllow={() => {}}
+    onDeny={() => {}}
+    onAlwaysAllow={() => {}}
+  />
+);
+
+const CaptureChangelog = () => {
+  const [open, setOpen] = useState(true);
+  return <ChangelogDialog open={open} onClose={() => setOpen(false)} />;
+};
+
+const CaptureGpuMigration = () => {
+  const [open, setOpen] = useState(true);
+  return <GpuMigrationDialog open={open} onClose={() => setOpen(false)} />;
+};
+
 export const PreviewRoot = () => {
   usePrewarmDashboardKeycap();
+  const captureDialog = new URLSearchParams(window.location.search).get(
+    "previewDialog",
+  );
 
   return (
     <ContextMenuProvider>
@@ -203,6 +243,11 @@ export const PreviewRoot = () => {
         <VoiceTypingTipSideEffects />
         <RootDialogs />
         <ClearLocalDataDialog />
+        {captureDialog === "elevation-declined" && <ElevationDeclinedDialog />}
+        {captureDialog === "update" && <UpdateDialog />}
+        {captureDialog === "changelog" && <CaptureChangelog />}
+        {captureDialog === "gpu-migration" && <CaptureGpuMigration />}
+        {captureDialog === "tool-permission" && <CaptureToolPermission />}
         <Outlet />
         <PreviewToolbar />
       </AppViewport>

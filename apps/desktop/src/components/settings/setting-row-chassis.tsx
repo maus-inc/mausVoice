@@ -3,6 +3,7 @@ import type { SystemStyleObject } from "@mui/system";
 import type { ReactNode } from "react";
 import { cssTransition } from "../../styles/motion";
 import { premiumSurface } from "../../styles/shadows";
+import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
 
 /**
  * The chassis every row on the settings surface is built from.
@@ -124,7 +125,7 @@ export const interactiveSx: SystemStyleObject<Theme> = {
   "&:active": { backgroundColor: "action.selected" },
   "&:disabled": { cursor: "not-allowed", opacity: 0.5 },
   "&:focus-visible": {
-    outline: "2px solid",
+    outline: `${FOCUS_OUTLINE_WIDTH} solid`,
     outlineColor: "primary.main",
     outlineOffset: -2,
   },

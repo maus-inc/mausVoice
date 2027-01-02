@@ -4,7 +4,7 @@ use std::{thread, time::Duration};
 
 pub fn get_selected_text() -> Option<String> {
     let mut clipboard = Clipboard::new().ok()?;
-    let previous = clipboard.get_text().ok();
+    let previous = crate::platform::SavedClipboard::save(&mut clipboard);
     clipboard.clear().ok();
 
     let mut enigo = Enigo::new();
@@ -23,14 +23,10 @@ pub fn get_selected_text() -> Option<String> {
 
     let selected = clipboard.get_text().ok();
 
-    if let Some(old) = previous {
-        thread::spawn(move || {
-            thread::sleep(Duration::from_millis(100));
-            if let Ok(mut cb) = Clipboard::new() {
-                let _ = cb.set_text(old);
-            }
-        });
-    }
+    thread::spawn(move || {
+        thread::sleep(Duration::from_millis(100));
+        previous.restore();
+    });
 
     selected.filter(|s| !s.is_empty())
 }

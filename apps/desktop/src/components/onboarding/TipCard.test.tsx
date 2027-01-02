@@ -173,6 +173,38 @@ describe("TipCard", () => {
     expect(style.boxShadow).toContain("inset");
   });
 
+  it("names the keyboard-scrollable live tip by its title", async () => {
+    await renderCard();
+    const card = cardChrome();
+    expect(card.getAttribute("role")).toBe("region");
+    expect(card.getAttribute("tabindex")).toBe("0");
+    const id = card.getAttribute("aria-labelledby");
+    expect(id && document.getElementById(id)?.textContent).toBe(
+      "Review before it inserts",
+    );
+  });
+
+  it("caps the live tip on short windows and keeps its contents scrollable", async () => {
+    await renderCard();
+    const card = cardChrome();
+    const shortWindowRules = [...document.styleSheets].flatMap((sheet) =>
+      [...sheet.cssRules].flatMap((rule) =>
+        rule instanceof CSSMediaRule &&
+        rule.conditionText === "(max-height: 500px)"
+          ? [...rule.cssRules].filter(
+              (child): child is CSSStyleRule =>
+                child instanceof CSSStyleRule &&
+                card.matches(child.selectorText),
+            )
+          : [],
+      ),
+    );
+    expect(
+      shortWindowRules.some((rule) => rule.style.maxHeight === "100%"),
+    ).toBe(true);
+    expect(getComputedStyle(card).overflowY).toBe("auto");
+  });
+
   it("holds the toast column width so the two corner stacks align", async () => {
     await renderCard();
 

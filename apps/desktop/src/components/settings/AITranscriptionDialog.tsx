@@ -1,20 +1,22 @@
-import { X } from "lucide-react";
 import {
   Button,
   Dialog,
   DialogActions,
   DialogContent,
-  DialogTitle,
-  IconButton,
   Stack,
   Typography,
 } from "@mui/material";
 import { FormattedMessage } from "react-intl";
 import { produceAppState, useAppStore } from "../../store";
+import {
+  DialogTitleWithClose,
+  useDialogTitleId,
+} from "../common/DialogTitleWithClose";
 import { AudioTransmissionDisclosure } from "./AudioTransmissionDisclosure";
 import { AITranscriptionConfiguration } from "./AITranscriptionConfiguration";
 
 export const AITranscriptionDialog = () => {
+  const titleId = useDialogTitleId();
   const open = useAppStore((state) => state.settings.aiTranscriptionDialogOpen);
 
   const closeDialog = () => {
@@ -24,18 +26,16 @@ export const AITranscriptionDialog = () => {
   };
 
   return (
-    <Dialog open={open} onClose={closeDialog} maxWidth="sm" fullWidth>
-      <DialogTitle sx={{ display: "flex", alignItems: "center" }}>
+    <Dialog
+      open={open}
+      onClose={closeDialog}
+      maxWidth="sm"
+      fullWidth
+      aria-labelledby={titleId}
+    >
+      <DialogTitleWithClose onClose={closeDialog} titleId={titleId}>
         <FormattedMessage defaultMessage="AI transcription" />
-        <IconButton
-          aria-label="Close"
-          onClick={closeDialog}
-          size="small"
-          sx={{ ml: "auto" }}
-        >
-          <X size={20} strokeWidth={1.9} />
-        </IconButton>
-      </DialogTitle>
+      </DialogTitleWithClose>
       <DialogContent dividers>
         <Stack
           spacing={3}

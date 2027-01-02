@@ -1,11 +1,12 @@
 import { Circle, CircleCheck, Info } from "lucide-react";
 import { Box, LinearProgress, Stack, Tooltip, Typography } from "@mui/material";
 import dayjs from "dayjs";
-import { useMemo } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { useLocalStorage } from "../../hooks/local-storage.hooks";
 import { useAppStore } from "../../store";
 import { cssTransition } from "../../styles/motion";
+import { FOCUS_OUTLINE_WIDTH, infoButtonFeedbackSx } from "../../styles/a11y";
 import { progressBarSx } from "../common/progress-bar.styles";
 import { getMyUser } from "../../utils/user.utils";
 import { StorageImage } from "../common/StorageImage";
@@ -18,6 +19,9 @@ type ChecklistItem = {
 };
 
 function ChecklistRow({ item }: { item: ChecklistItem }) {
+  const intl = useIntl();
+  const infoRef = useRef<HTMLButtonElement>(null);
+  const [infoOpen, setInfoOpen] = useState(false);
   return (
     <Stack
       direction="row"
@@ -55,12 +59,44 @@ function ChecklistRow({ item }: { item: ChecklistItem }) {
       </Typography>
       {item.extra}
       <Box sx={{ flex: 1 }} />
-      <Tooltip title={item.info} arrow>
+      <Tooltip
+        title={item.info}
+        arrow
+        describeChild
+        open={infoOpen}
+        onOpen={() => setInfoOpen(true)}
+        onClose={(event) => {
+          if (
+            event.type === "mouseleave" &&
+            document.activeElement === infoRef.current
+          )
+            return;
+          setInfoOpen(false);
+        }}
+      >
         <Box
+          ref={infoRef}
+          component="button"
+          type="button"
+          aria-label={intl.formatMessage(
+            { defaultMessage: "More information about {item}" },
+            { item: item.label },
+          )}
+          onClick={() => setInfoOpen(true)}
           sx={{
             display: "inline-flex",
             color: "text.disabled",
             cursor: "help",
+            background: "none",
+            border: 0,
+            p: 0,
+            borderRadius: 0.5,
+            ...infoButtonFeedbackSx,
+            "&:focus-visible": {
+              outline: `${FOCUS_OUTLINE_WIDTH} solid`,
+              outlineColor: "primary.main",
+              outlineOffset: 2,
+            },
           }}
         >
           <Info size={16} strokeWidth={1.9} />
@@ -105,6 +141,8 @@ function AppIconBoxes({ iconPaths }: { iconPaths: (string | null)[] }) {
 
 export function GettingStartedList() {
   const intl = useIntl();
+  const progressNameId = useId();
+  const progressValueId = useId();
   const onboardedAt = useAppStore((state) => getMyUser(state)?.onboardedAt);
   const [isDismissed, setDismissed] = useLocalStorage(
     "mausvoice:checklist-dismissed",
@@ -205,6 +243,8 @@ export function GettingStartedList() {
           }}
         >
           <Typography
+            id={progressNameId}
+            component="h2"
             variant="h6"
             sx={{
               fontWeight: 600,
@@ -226,7 +266,7 @@ export function GettingStartedList() {
               borderRadius: 0.5,
               "&:hover": { textDecoration: "underline" },
               "&:focus-visible": {
-                outline: "2px solid",
+                outline: `${FOCUS_OUTLINE_WIDTH} solid`,
                 outlineColor: "primary.main",
                 outlineOffset: 2,
               },
@@ -236,6 +276,7 @@ export function GettingStartedList() {
           </Typography>
         </Stack>
         <Typography
+          id={progressValueId}
           variant="body2"
           sx={{
             color: "text.secondary",
@@ -249,6 +290,7 @@ export function GettingStartedList() {
         </Typography>
       </Stack>
       <LinearProgress
+        aria-labelledby={`${progressNameId} ${progressValueId}`}
         variant="determinate"
         value={progress}
         sx={{

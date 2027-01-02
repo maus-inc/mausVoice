@@ -116,6 +116,16 @@ describe("Home metric odometer lifecycle", () => {
     vi.useRealTimers();
   });
 
+  it("renders the dictation speed help as a named focusable group", () => {
+    mount();
+
+    const speed = container.querySelector(
+      '[data-home-grid-area="speed"] > div[tabindex="0"]',
+    );
+    expect(speed?.getAttribute("role")).toBe("group");
+    expect(speed?.getAttribute("aria-label")).toBe("Dictation speed");
+  });
+
   it("renders the first visit without an entrance roll and seeds the snapshot", () => {
     mount();
 
@@ -271,6 +281,52 @@ describe("Home metric odometer lifecycle", () => {
 
     expect(shownSpeed()).toContain("14 WPM");
     expectNoRoll();
+  });
+
+  it("keeps speed help visible when the pointer leaves its focused card", async () => {
+    mount();
+    const card = container.querySelector<HTMLElement>(
+      '[data-home-grid-area="speed"] [tabindex="0"]',
+    )!;
+    act(() => {
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Tab", bubbles: true }),
+      );
+      card.focus();
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    const tooltip = document.querySelector('[role="tooltip"]');
+    expect(tooltip?.textContent).toContain("Dictation speed needs text");
+    expect(card.getAttribute("aria-describedby")).toBe(tooltip?.id);
+    act(() => {
+      card.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
+      card.dispatchEvent(
+        new MouseEvent("mouseout", {
+          bubbles: true,
+          relatedTarget: document.body,
+        }),
+      );
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(card.getAttribute("aria-describedby")).toBe(tooltip?.id);
+    act(() => card.blur());
+    await act(async () => vi.advanceTimersByTimeAsync(300));
+    expect(card.getAttribute("aria-describedby")).toBeNull();
+    act(() =>
+      card.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })),
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(300));
+    expect(card.getAttribute("aria-describedby")).not.toBeNull();
+    act(() =>
+      card.dispatchEvent(
+        new MouseEvent("mouseout", {
+          bubbles: true,
+          relatedTarget: document.body,
+        }),
+      ),
+    );
+    await act(async () => vi.advanceTimersByTimeAsync(300));
+    expect(card.getAttribute("aria-describedby")).toBeNull();
   });
 
   it("updates the speed tooltip when only the sample count changes", () => {

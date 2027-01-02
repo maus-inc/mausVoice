@@ -47,6 +47,52 @@ const FAILURE_AUDIO_MESSAGES = [
 ];
 
 const REQUIRED_TRANSLATION_MESSAGES = [
+  "the_microphone_preference_could_not_be_confirmed_and_may_cha",
+  "the_style_change_could_not_be_confirmed_and_may_apply_later",
+  "open_logs_folder",
+  "tips",
+  "deletion_was_not_confirmed_some_local_data_may_already_have",
+  "logs_that_are_not_valid_utf_8_are_omitted_from_the_bundle",
+  "select_or_type_a_model",
+  "search",
+  "the_support_bundle_includes_account_details_and_logs_review",
+  "dismiss_notification",
+  "earlier_transcript_save_result",
+  "could_not_change_the_receiver_port_previous_settings_were_re",
+  "could_not_restore_the_receiver_or_its_saved_port_check_its_s",
+  "receiver_port_must_be_between_1_and_65535",
+  "tool_parameters",
+  "more_information_about_item",
+  "about_the_v1_path_setting",
+  "insertion_method_for_app",
+  "paste_binding_for_app",
+  "simulated_typing_speed_for_app",
+  "use_default_typing_speed_for_app",
+  "writing_style",
+  "writing_style_for_appname",
+  "some_terms_may_have_been_added_copy_your_text_check_your_dic",
+  "saving_may_finish_after_you_close_cancel_to_copy_your_text_a",
+  "teach_mausvoice_your_vocabulary",
+  "add_names_and_terms_it_may_mishear_or_replace_a_word_automat",
+  "add_term",
+  "original_term",
+  "what_you_say",
+  "becomes",
+  "replacement_term",
+  "how_it_is_written",
+  "replacement",
+  "swap_what_you_said_for_the_spelling_you_want",
+  "term_or_terms",
+  "enter_a_term",
+  "add_count_terms",
+  "add",
+  "saving",
+  "discard_changes",
+  "you_have_unsaved_changes_closing_now_loses_them",
+  "discard",
+  "cancel",
+  "replace_one_word_or_phrase_with_another_whenever_mausvoice_h",
+  "add_words_mausvoice_should_expect_so_it_spells_names_and_jar",
   "could_not_activate_the_current_hotkey_please_try_again",
   "could_not_load_shortcuts",
   "does_the_shortcut_highlight_when_pressed",
@@ -90,6 +136,13 @@ const REQUIRED_TRANSLATION_MESSAGES = [
 ] as const;
 
 const REQUIRED_MESSAGE_PLACEHOLDERS: Record<string, readonly string[]> = {
+  earlier_transcript_save_result: ["result"],
+  more_information_about_item: ["item"],
+  insertion_method_for_app: ["app"],
+  paste_binding_for_app: ["app"],
+  simulated_typing_speed_for_app: ["app"],
+  use_default_typing_speed_for_app: ["app"],
+  writing_style_for_appname: ["appName"],
   // A description that names option labels loses one when a translator drops
   // the placeholder, and the sentence then points at nothing.
   balanced_applies_every_rule_conservative_keeps_a_phrase_unle: [
@@ -256,6 +309,36 @@ describe("i18n catalogs", () => {
         if (locale !== "en")
           expect(locales[locale][key]).not.toBe(locales.en[key]);
       }
+    },
+  );
+
+  it.each(manifest.supportedLocales)(
+    "translates the pairing failure guidance in %s",
+    (locale) => {
+      const locales = loadLocales();
+      for (const key of [
+        "pairing_did_not_finish_check_trusted_devices_the_invite_and",
+        "could_not_finish_saving_check_your_trusted_devices_before_tr",
+      ]) {
+        expect(locales[locale][key]?.trim(), `${locale}:${key}`).toBeTruthy();
+        if (locale !== "en")
+          expect(locales[locale][key]).not.toBe(locales.en[key]);
+      }
+    },
+  );
+
+  it.each(manifest.supportedLocales)(
+    "provides distinct password visibility labels in %s",
+    (locale) => {
+      const locales = loadLocales();
+      const messages = messagesFor(locales, locale);
+      for (const key of ["show_password", "show_confirmation_password"]) {
+        expect(messages[key]?.trim(), `${locale}:${key}`).toBeTruthy();
+        if (locale !== "en") expect(messages[key]).not.toBe(locales.en[key]);
+      }
+      expect(messages.show_password).not.toBe(
+        messages.show_confirmation_password,
+      );
     },
   );
 

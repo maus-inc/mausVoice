@@ -2,6 +2,7 @@ import { Button } from "@mui/material";
 import { ReactNode } from "react";
 import { FormattedMessage } from "react-intl";
 import { StateMessage, type StateMessageDensity } from "./StateMessage";
+import { OVERLAY_RADIUS } from "../../styles/overlay";
 
 type ListLoadErrorStateProps = {
   title: ReactNode;
@@ -32,7 +33,7 @@ export const ListLoadErrorState = ({
         size="small"
         variant="outlined"
         onClick={onRetry}
-        sx={{ textTransform: "none", borderRadius: 999 }}
+        sx={{ textTransform: "none", borderRadius: OVERLAY_RADIUS.pill }}
       >
         <FormattedMessage defaultMessage="Try again" />
       </Button>

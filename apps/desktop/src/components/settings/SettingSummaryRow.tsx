@@ -1,7 +1,7 @@
 import { ChevronRight, Info } from "lucide-react";
 import { Box } from "@mui/material";
 import { ConditionalTooltip } from "../common/ConditionalTooltip";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 import { useNavigate } from "react-router-dom";
 import { settingEntryOf } from "../../utils/settings-registry";
@@ -151,6 +151,8 @@ export const SettingSummaryRow = ({
 }: SettingSummaryRowProps) => {
   const navigate = useNavigate();
   const infoRef = useRef<HTMLSpanElement>(null);
+  const rowRef = useRef<HTMLButtonElement>(null);
+  const [helpOpen, setHelpOpen] = useState(false);
   const to = resolveSummaryTarget(linksTo, path);
 
   // A summary whose setting no longer exists would link nowhere, so it renders
@@ -180,6 +182,7 @@ export const SettingSummaryRow = ({
   const row = (
     <Box
       component="button"
+      ref={rowRef}
       type="button"
       data-model-tone={tone}
       onClick={() => navigate(to)}
@@ -220,6 +223,16 @@ export const SettingSummaryRow = ({
       slotProps={{ popper: { anchorEl: () => infoRef.current! } }}
       enterDelay={400}
       describeChild
+      open={helpOpen}
+      onOpen={() => setHelpOpen(true)}
+      onClose={(event) => {
+        if (
+          event.type === "mouseleave" &&
+          document.activeElement === rowRef.current
+        )
+          return;
+        setHelpOpen(false);
+      }}
     >
       {row}
     </ConditionalTooltip>

@@ -1,3 +1,4 @@
+import { latestSnackbarMessage } from "../../test/helpers/snackbar";
 import type { Tone } from "@maus-inc/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getAppState, produceAppState, setAppState } from "../store";
@@ -281,8 +282,10 @@ describe("writing style switch channels share one state transition", () => {
       await expect(deleteTone("email")).resolves.toBeUndefined();
       expect(getAppState().toneById.email).toBeUndefined();
       expect(getAppState().userPrefs?.activeToneId).toBeNull();
-      expect(getAppState().snackbarMode).toBe("error");
-      expect(getAppState().snackbarMessage).toContain(
+      expect(getAppState().snackbarRequests).toContainEqual(
+        expect.objectContaining({ mode: "error" }),
+      );
+      expect(latestSnackbarMessage()).toContain(
         "Style deleted, but its default setting could not be saved",
       );
     } finally {

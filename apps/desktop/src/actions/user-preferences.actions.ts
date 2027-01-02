@@ -25,7 +25,8 @@ export const setPreferredMicrophone = async (
       preferences.preferredMicrophone = normalized;
     },
     getIntl().formatMessage({
-      defaultMessage: "Failed to save microphone preference. Please try again.",
+      defaultMessage:
+        "The microphone preference could not be confirmed and may change later. Further edits could be overwritten.",
     }),
     { showErrorToast: false },
   );

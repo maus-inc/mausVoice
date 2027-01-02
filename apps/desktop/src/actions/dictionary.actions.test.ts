@@ -23,6 +23,8 @@ vi.mock("./local-storage.actions", () => ({
 }));
 
 vi.mock("../utils/log.utils", () => ({
+  describeErrorForLog: (error: unknown) =>
+    error instanceof Error ? error.name : typeof error,
   getLogger: () => ({
     info: vi.fn(),
     warning: termMocks.warning,
@@ -37,6 +39,12 @@ vi.mock("../utils/id.utils", () => ({
   createId: () => `id-${(termMocks.nextId += 1)}`,
 }));
 
+const incognito = vi.hoisted(() => ({ allowed: true }));
+
+vi.mock("../utils/incognito.utils", () => ({
+  isPersistenceAllowed: () => incognito.allowed,
+}));
+
 import { createGlossaryTerms, loadDictionary } from "./dictionary.actions";
 import { trackDictionaryMutation } from "../utils/dictionary-mutations";
 import {
@@ -47,6 +55,7 @@ import {
 const persistAs = (term: Term): Promise<Term> => Promise.resolve(term);
 
 const seed = () => {
+  incognito.allowed = true;
   termMocks.nextId = 0;
   vi.clearAllMocks();
   termMocks.setLocalStorageValue.mockImplementation(() => undefined);
@@ -80,6 +89,60 @@ describe("createGlossaryTerms", () => {
       "mausvoice:checklist-dictionary",
       "mausvoice:checklist-dictionary",
     ]);
+  });
+
+  it("continues after a confirmed insert when checklist storage fails", async () => {
+    termMocks.createTerm.mockImplementation(persistAs);
+    termMocks.setLocalStorageValue.mockImplementationOnce(() => {
+      throw new Error("checklist failure");
+    });
+    const result = await createGlossaryTerms(["first", "second"]);
+    expect(result.failed).toBe(0);
+    expect(result.created.map((term) => term.sourceValue)).toEqual([
+      "first",
+      "second",
+    ]);
+    expect(sources()).toEqual(["second", "first"]);
+    expect(termMocks.warning).toHaveBeenCalledTimes(1);
+  });
+
+  it("writes nothing once private mode ends the persistence decision", async () => {
+    incognito.allowed = false;
+    termMocks.createTerm.mockImplementation(persistAs);
+
+    await expect(
+      createGlossaryTerms(["Ralf"], undefined, { requiresPersistence: true }),
+    ).resolves.toEqual({ created: [], failed: 0 });
+
+    expect(termMocks.createTerm).not.toHaveBeenCalled();
+    expect(sources()).toEqual([]);
+  });
+
+  it("stops the remaining terms when private mode starts mid-write", async () => {
+    termMocks.createTerm.mockImplementation((term: Term) => {
+      incognito.allowed = false;
+      return Promise.resolve(term);
+    });
+
+    const result = await createGlossaryTerms(["first", "second"], undefined, {
+      requiresPersistence: true,
+    });
+
+    expect(result.created).toHaveLength(1);
+    expect(termMocks.createTerm).toHaveBeenCalledTimes(1);
+    expect(sources()).toEqual(["first"]);
+  });
+
+  it("keeps the manual path writing while private mode is on", async () => {
+    incognito.allowed = false;
+    termMocks.createTerm.mockImplementation(persistAs);
+
+    await expect(createGlossaryTerms(["Ralf"])).resolves.toEqual({
+      created: [expect.objectContaining({ id: "id-1", sourceValue: "Ralf" })],
+      failed: 0,
+    });
+
+    expect(termMocks.createTerm).toHaveBeenCalledTimes(1);
   });
 
   it("skips a value that is only whitespace", async () => {
@@ -119,6 +182,47 @@ describe("createGlossaryTerms", () => {
     expect(termMocks.setLocalStorageValue).toHaveBeenCalledTimes(2);
   });
 
+  it("does not log a dictionary value included in an uncertain write error", async () => {
+    termMocks.createTerm.mockRejectedValue(
+      new Error("database rejected private Soniya"),
+    );
+    const result = await createGlossaryTerms(["Soniya"]);
+    expect(result.failed).toBe(1);
+    expect(termMocks.warning).toHaveBeenCalledWith(
+      "Could not confirm glossary term creation.",
+      "Error",
+    );
+    expect(JSON.stringify(termMocks.warning.mock.calls)).not.toContain(
+      "Soniya",
+    );
+  });
+
+  it("exposes the current limitation when a per-term response is lost after commit", async () => {
+    const written: Term[] = [];
+    termMocks.createTerm.mockImplementation((term: Term) => {
+      written.push(term);
+      if (term.sourceValue === "second") {
+        return Promise.reject(new Error("response lost"));
+      }
+      return Promise.resolve(term);
+    });
+    const result = await createGlossaryTerms(["first", "second", "third"]);
+    expect(written.map((term) => term.sourceValue)).toEqual([
+      "first",
+      "second",
+      "third",
+    ]);
+    expect(result.created.map((term) => term.sourceValue)).toEqual([
+      "first",
+      "third",
+    ]);
+    expect(result.failed).toBe(1);
+    expect(sources()).toEqual(["third", "first"]);
+    const failedTerm = written.find((term) => term.sourceValue === "second");
+    if (!failedTerm) throw new Error("expected the failed term to be written");
+    expect(getAppState().termById[failedTerm.id]).toBeUndefined();
+  });
+
   it("adds one value at a time, in the order given", async () => {
     const inFlight: string[] = [];
     const peak: string[] = [];
@@ -148,8 +252,8 @@ describe("dictionary list reads during writes", () => {
         release = resolve;
       });
     });
-    termMocks.listTerms.mockImplementation(async () =>
-      persisted ? [persisted] : [],
+    termMocks.listTerms.mockImplementation(() =>
+      Promise.resolve(persisted ? [persisted] : []),
     );
     const creation = createGlossaryTerms(["new word"]);
     await vi.waitFor(() => expect(termMocks.createTerm).toHaveBeenCalled());
@@ -195,10 +299,10 @@ describe("dictionary list reads during writes", () => {
             resolveOld = resolve;
           }),
       )
-      .mockImplementation(async () => [saved]);
-    termMocks.createTerm.mockImplementation(async (term: Term) => {
+      .mockImplementation(() => Promise.resolve([saved]));
+    termMocks.createTerm.mockImplementation((term: Term) => {
       saved = term;
-      return term;
+      return Promise.resolve(term);
     });
     const loading = loadDictionary();
     await vi.waitFor(() =>

@@ -97,6 +97,12 @@ const renderDialog = (locale = "en", messages: Record<string, string> = {}) => {
       ),
     );
   });
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  const titleId = dialog.getAttribute("aria-labelledby");
+  expect(titleId).toBeTruthy();
+  expect(document.getElementById(titleId!)?.textContent).toBe(
+    dialog.querySelector(".MuiDialogTitle-root")?.textContent,
+  );
 };
 
 const flush = async () => {
@@ -113,6 +119,18 @@ const flush = async () => {
 };
 
 describe("ChangelogDialog", () => {
+  it("allows release history to shrink so dialog actions remain reachable", async () => {
+    renderDialog();
+    await flush();
+    const content = document.querySelector<HTMLElement>(
+      ".MuiDialogContent-root",
+    )!;
+    expect(getComputedStyle(content).minHeight).toBe("0px");
+    expect(content.tabIndex).toBe(0);
+    expect(content.getAttribute("role")).toBe("region");
+    expect(content.getAttribute("aria-label")).toBe("What's new");
+  });
+
   it("handles an opener failure without navigating and allows retry", async () => {
     const startedAt = window.location.href;
     fetchChangelogMock.mockResolvedValueOnce([

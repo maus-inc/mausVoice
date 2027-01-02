@@ -675,7 +675,14 @@ fn paste_via_clipboard(
 ) -> Result<(), PasteFailure> {
     let mut clipboard = arboard::Clipboard::new()
         .map_err(|err| PasteFailure::Clipboard(format!("clipboard unavailable: {err}")))?;
-    let previous = crate::platform::SavedClipboard::save(&mut clipboard);
+    let restore = if skip_clipboard_restore {
+        None
+    } else {
+        Some(
+            crate::platform::CLIPBOARD_RESTORE
+                .begin(|| crate::platform::SavedClipboard::save(&mut clipboard)),
+        )
+    };
     clipboard
         .set_text(text.to_string())
         .map_err(|err| PasteFailure::Clipboard(format!("failed to store clipboard text: {err}")))?;
@@ -694,8 +701,12 @@ fn paste_via_clipboard(
                     if Instant::now() >= deadline {
                         // No paste was sent, so the previous clipboard can go
                         // back at once rather than after the restore delay.
-                        if !skip_clipboard_restore {
-                            previous.restore();
+                        if let Some(generation) = restore {
+                            if let Some(previous) =
+                                crate::platform::CLIPBOARD_RESTORE.take_if_current(generation)
+                            {
+                                previous.restore();
+                            }
                         }
                         return Err(PasteFailure::Clipboard(
                             "clipboard verification timed out".into(),
@@ -715,10 +726,12 @@ fn paste_via_clipboard(
     // Restore even when the keystroke was blocked: otherwise a failed paste
     // leaves the transcript on the clipboard and the user's previous clipboard
     // is lost.
-    if !skip_clipboard_restore {
+    if let Some(generation) = restore {
         thread::spawn(move || {
             thread::sleep(Duration::from_millis(800));
-            previous.restore();
+            if let Some(previous) = crate::platform::CLIPBOARD_RESTORE.take_if_current(generation) {
+                previous.restore();
+            }
         });
     }
 

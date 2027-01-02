@@ -154,7 +154,7 @@ export const AIAgentModeConfiguration = () => {
             }
           />
           <Stack spacing={1} sx={{ width: "100%" }}>
-            <Typography variant="subtitle2">
+            <Typography component="h3" variant="subtitle2">
               <FormattedMessage defaultMessage="Enabled tools" />
             </Typography>
             {toolInfos.map((toolInfo) => (

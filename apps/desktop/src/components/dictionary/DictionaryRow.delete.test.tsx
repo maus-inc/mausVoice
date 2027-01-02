@@ -16,7 +16,7 @@ vi.mock("../../repos", () => ({
   getTermRepo: () => ({ deleteTerm: mocks.deleteTerm }),
 }));
 vi.mock("../../actions/app.actions", () => ({
-  showErrorSnackbar: mocks.showError,
+  showSnackbar: mocks.showError,
 }));
 vi.mock("react-intl", async (importOriginal) => {
   const { reactIntlWithIdsModule } =

@@ -149,3 +149,41 @@ pub async fn delete_api_key(pool: SqlitePool, id: &str) -> Result<(), sqlx::Erro
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{fetch_api_keys, insert_api_key};
+    use crate::db::test_support::migrated_pool;
+    use crate::domain::ApiKey;
+
+    #[tokio::test]
+    async fn insert_persists_the_transcription_model() {
+        // The real schema, not a hand-written copy of it. The copy that stood
+        // here declared `include_v1_path BOOLEAN` where migration 069 declares
+        // `INTEGER DEFAULT 1`, and it carried no column added after it was
+        // written, so it could pass against a table production does not have.
+        let pool = migrated_pool().await;
+        let key = ApiKey {
+            id: "model-key".into(),
+            name: "Model key".into(),
+            provider: "assemblyai".into(),
+            created_at: 1,
+            salt: "salt".into(),
+            key_hash: "hash".into(),
+            key_ciphertext: "ciphertext".into(),
+            key_suffix: None,
+            transcription_model: Some("custom-model".into()),
+            post_processing_model: None,
+            openrouter_config: None,
+            base_url: None,
+            azure_region: None,
+            include_v1_path: None,
+            transcription_path: None,
+            custom_streaming_config: None,
+        };
+        insert_api_key(pool.clone(), &key).await.unwrap();
+        let keys = fetch_api_keys(pool).await.unwrap();
+        assert_eq!(keys.len(), 1);
+        assert_eq!(keys[0].transcription_model.as_deref(), Some("custom-model"));
+    }
+}

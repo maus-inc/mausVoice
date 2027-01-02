@@ -172,6 +172,15 @@ describe("VoiceTypingTipCard in TipToaster", () => {
       document.querySelector('[data-voice-typing-tip="true"]'),
     ).not.toBeNull();
     expect(document.querySelector('[data-tip-card="true"]')).toBeNull();
+    const scrollRegion = document.querySelector(
+      '[role="region"][aria-label="Tips"]',
+    );
+    expect(scrollRegion?.getAttribute("tabindex")).toBe("0");
+    expect(
+      scrollRegion?.contains(
+        document.querySelector('[data-voice-typing-tip="true"]'),
+      ),
+    ).toBe(true);
 
     // Hidden before 10 seconds
     expect(

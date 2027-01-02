@@ -9,8 +9,11 @@ import {
   type Theme,
 } from "@mui/material";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useIntl } from "react-intl";
+import { FOCUS_OUTLINE_WIDTH } from "../../styles/a11y";
 import { LAYERS } from "../../styles/layers";
 import { hairline, premiumSurface } from "../../styles/shadows";
+import { CHROME_MENU_RADIUS } from "./chromeMenu";
 import {
   ITEM_HEIGHT,
   MENU_MAX_HEIGHT,
@@ -35,6 +38,8 @@ export type ContextMenuItem = ContextMenuActionItem | ContextMenuDivider;
 
 interface ContextMenuProps {
   items: ContextMenuItem[];
+  /** Purpose name announced when focus enters this menu. */
+  ariaLabel?: string;
   /** Pass through for adding styling */
   sx?: SxProps<Theme>;
 }
@@ -114,7 +119,8 @@ const resolveMenuKeyNavigation = (
   }
 };
 
-export const ContextMenu = ({ items, sx }: ContextMenuProps) => {
+export const ContextMenu = ({ items, ariaLabel, sx }: ContextMenuProps) => {
+  const intl = useIntl();
   const [activeIndex, setActiveIndex] = useState<number>(-1);
   const [keyboardNavigation, setKeyboardNavigation] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -183,6 +189,9 @@ export const ContextMenu = ({ items, sx }: ContextMenuProps) => {
     <Paper
       ref={menuRef}
       role="menu"
+      aria-label={
+        ariaLabel ?? intl.formatMessage({ defaultMessage: "Context menu" })
+      }
       data-keyboard-navigation={keyboardNavigation}
       tabIndex={-1}
       aria-activedescendant={
@@ -198,7 +207,7 @@ export const ContextMenu = ({ items, sx }: ContextMenuProps) => {
           maxHeight: `min(${MENU_MAX_HEIGHT}px, calc(100dvh - 24px))`,
           overflowY: "auto",
           py: 0.5,
-          borderRadius: 1.5,
+          borderRadius: CHROME_MENU_RADIUS,
           boxShadow: premiumSurface.light.hover,
           border: hairline.light(),
           backgroundColor: "background.paper",
@@ -208,7 +217,7 @@ export const ContextMenu = ({ items, sx }: ContextMenuProps) => {
               backgroundColor: "transparent",
             },
           "&:focus-visible": {
-            outline: "2px solid",
+            outline: `${FOCUS_OUTLINE_WIDTH} solid`,
             outlineColor: "primary.main",
           },
           ...theme.applyStyles("dark", {
@@ -251,6 +260,10 @@ export const ContextMenu = ({ items, sx }: ContextMenuProps) => {
             id={`context-menu-item-${index}`}
             key={itemKey}
             role="menuitem"
+            // Focus stays on the menu's active-descendant container; keeping
+            // rows out of the page Tab order avoids a second, competing focus
+            // model inside this composite menu.
+            tabIndex={-1}
             disabled={item.disabled}
             selected={isActive}
             onClick={() => {
@@ -272,6 +285,7 @@ export const ContextMenu = ({ items, sx }: ContextMenuProps) => {
             }}
             sx={{
               px: 2,
+              borderRadius: CHROME_MENU_RADIUS,
               minHeight: ITEM_HEIGHT,
               color: item.danger ? "error.main" : "text.primary",
               "&.Mui-disabled": {

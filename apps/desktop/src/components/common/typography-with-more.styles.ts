@@ -1,6 +1,7 @@
 import type { Theme } from "@mui/material/styles";
 import type { TypographyProps } from "@mui/material/Typography";
 import { cssTransition, duration, noHoverQuery } from "../../styles/motion";
+import { OVERLAY_RADIUS } from "../../styles/overlay";
 
 const coarseTouchQuery = "(hover: none) and (pointer: coarse)";
 const narrowInlineToggleQuery =
@@ -182,7 +183,7 @@ const inlineToggleStyles = (
     bottom: inlineToggleRight === undefined ? 0 : theme.spacing(1),
     mt: 0,
     py: 0,
-    borderRadius: 999,
+    borderRadius: OVERLAY_RADIUS.pill,
     // This background doubles as the truncation fade. Keep it painted on
     // reveal (a repaint would double-tone the mask) and signal interactivity
     // with color + underline instead, the link affordance for in-flow text.

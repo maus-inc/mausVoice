@@ -2,10 +2,7 @@ use crate::platform::linux::keystroke::KeystrokeFailure;
 use crate::platform::paste_keybind::{parse_paste_keystroke, PasteKeystroke};
 use enigo::{Enigo, Key, KeyboardControllable};
 use std::process::Command;
-use std::sync::Mutex;
 use std::{thread, time::Duration};
-
-static CLIPBOARD_HOLD: Mutex<Option<arboard::Clipboard>> = Mutex::new(None);
 
 pub fn type_text_into_focused_field(
     text: &str,
@@ -165,17 +162,21 @@ fn paste_via_clipboard(
     let mut clipboard = arboard::Clipboard::new().map_err(|err| {
         crate::platform::PasteTextError::NothingDelivered(format!("clipboard unavailable: {err}"))
     })?;
-    let previous = crate::platform::SavedClipboard::save(&mut clipboard);
+    let restore = if skip_clipboard_restore {
+        None
+    } else {
+        Some(
+            crate::platform::CLIPBOARD_RESTORE
+                .begin(|| crate::platform::SavedClipboard::save(&mut clipboard)),
+        )
+    };
     clipboard.set_text(text.to_string()).map_err(|err| {
         crate::platform::PasteTextError::NothingDelivered(format!(
             "failed to store clipboard text: {err}"
         ))
     })?;
 
-    {
-        let mut hold = CLIPBOARD_HOLD.lock().unwrap_or_else(|p| p.into_inner());
-        *hold = Some(clipboard);
-    }
+    crate::platform::hold_clipboard(clipboard);
 
     thread::sleep(Duration::from_millis(40));
 
@@ -183,12 +184,13 @@ fn paste_via_clipboard(
 
     // On the skip path the caller restores the clipboard itself once the
     // application it pasted into has read it, so this saved copy is dropped.
-    if !skip_clipboard_restore {
+    if let Some(generation) = restore {
         thread::spawn(move || {
             thread::sleep(Duration::from_millis(800));
-            let mut hold = CLIPBOARD_HOLD.lock().unwrap_or_else(|p| p.into_inner());
-            *hold = None;
-            previous.restore();
+            if let Some(previous) = crate::platform::CLIPBOARD_RESTORE.take_if_current(generation) {
+                crate::platform::release_clipboard_hold();
+                previous.restore();
+            }
         });
     }
 

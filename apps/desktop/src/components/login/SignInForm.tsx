@@ -1,4 +1,4 @@
-import { Button, IconButton, Link, Stack, TextField } from "@mui/material";
+import { Button, Link, Stack, TextField } from "@mui/material";
 import { FormattedMessage } from "react-intl";
 import { setMode, submitSignIn } from "../../actions/login.actions";
 import { produceAppState, useAppStore } from "../../store";
@@ -7,7 +7,7 @@ import {
   getShouldShowEmailForm,
 } from "../../utils/login.utils";
 import { useState } from "react";
-import { Visibility, VisibilityOff } from "@mui/icons-material";
+import { PasswordVisibilityButton } from "./PasswordVisibilityButton";
 
 export const SignInForm = () => {
   const [passwordVisible, setPasswordVisible] = useState(false);
@@ -63,13 +63,10 @@ export const SignInForm = () => {
             slotProps={{
               input: {
                 endAdornment: (
-                  <IconButton
-                    onClick={() => setPasswordVisible((v) => !v)}
-                    tabIndex={-1}
-                    size="small"
-                  >
-                    {!passwordVisible ? <VisibilityOff /> : <Visibility />}
-                  </IconButton>
+                  <PasswordVisibilityButton
+                    visible={passwordVisible}
+                    onToggle={() => setPasswordVisible((v) => !v)}
+                  />
                 ),
               },
             }}

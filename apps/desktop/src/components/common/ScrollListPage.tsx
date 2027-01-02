@@ -10,6 +10,7 @@ import {
 } from "@mui/material";
 import type { ReactNode } from "react";
 import { FormattedMessage } from "react-intl";
+import { containerQuery } from "../../styles/viewport";
 import { CollapsingHeaderPage } from "./CollapsingHeaderPage";
 import { tipStackInsetPadding } from "../../styles/tip-stack-inset";
 import { ScrollArea } from "./ScrollArea";
@@ -17,6 +18,7 @@ import { ScrollArea } from "./ScrollArea";
 export type ScrollListPageProps<Item> = {
   title: ReactNode;
   action?: ReactNode;
+  wrapHeaderAction?: boolean;
   subtitle?: ReactNode;
   items: readonly Item[];
   renderItem: (item: Item, index: number) => ReactNode;
@@ -59,6 +61,7 @@ const pageSx: SxProps<Theme> = {
 const EmptyScrollListView = ({
   title,
   action,
+  wrapHeaderAction,
   subtitle,
   headerMaxWidth,
   contentMaxWidth,
@@ -68,6 +71,7 @@ const EmptyScrollListView = ({
 }: {
   title: ReactNode;
   action?: ReactNode;
+  wrapHeaderAction?: boolean;
   subtitle?: ReactNode;
   headerMaxWidth: ContainerProps["maxWidth"];
   contentMaxWidth: ContainerProps["maxWidth"];
@@ -91,14 +95,29 @@ const EmptyScrollListView = ({
           zIndex: theme.zIndex.appBar,
         })}
       >
-        <Container maxWidth={headerMaxWidth} sx={{ pt: 1, pb: 4 }}>
+        <Container
+          maxWidth={headerMaxWidth}
+          sx={{
+            pt: 1,
+            pb: 4,
+            ...(wrapHeaderAction ? { containerType: "inline-size" } : {}),
+          }}
+        >
           <Stack spacing={1.5}>
             <Stack
               direction="row"
               spacing={2}
+              useFlexGap={wrapHeaderAction}
               sx={{
                 alignItems: "flex-start",
                 justifyContent: "space-between",
+                ...(wrapHeaderAction
+                  ? {
+                      [containerQuery(460)]: {
+                        flexDirection: "column",
+                      },
+                    }
+                  : {}),
               }}
             >
               <Typography
@@ -158,6 +177,7 @@ const EmptyScrollListView = ({
 export function ScrollListPage<Item>({
   title,
   action,
+  wrapHeaderAction,
   subtitle,
   items,
   renderItem,
@@ -178,6 +198,7 @@ export function ScrollListPage<Item>({
         <EmptyScrollListView
           title={title}
           action={action}
+          wrapHeaderAction={wrapHeaderAction}
           subtitle={subtitle}
           headerMaxWidth={headerMaxWidth}
           contentMaxWidth={contentMaxWidth}
@@ -195,6 +216,7 @@ export function ScrollListPage<Item>({
       title={title}
       subtitle={subtitle}
       action={action}
+      wrapHeaderAction={wrapHeaderAction}
       headerContainerProps={{ maxWidth: headerMaxWidth }}
     >
       {items.map((item, index) => (

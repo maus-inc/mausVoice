@@ -162,6 +162,10 @@ mod tests {
     use crate::db::test_support::in_memory_pool;
     use sqlx::SqlitePool;
 
+    /// Narrower than the migrated schema on purpose: the rows below hold values
+    /// no writer produces, so the fixture must accept them. The migrated table
+    /// would refuse the insert on its NOT NULL columns before the decode this
+    /// test is about ever ran.
     async fn device_pool() -> SqlitePool {
         let pool = in_memory_pool().await;
         sqlx::query(

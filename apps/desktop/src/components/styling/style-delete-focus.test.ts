@@ -80,6 +80,45 @@ it("does not steal focus after navigation, deliberate movement or pointer deleti
   prepareStyleDeleteFocus("c")();
   expect(schedule).not.toHaveBeenCalled();
 });
+it("skips a hidden next-row action and chooses a visible neighbour", () => {
+  const restore = prepareStyleDeleteFocus("b");
+  row("b").remove();
+  row("c").querySelector("button")!.setAttribute("aria-hidden", "true");
+  confirm.remove();
+  restore();
+  run();
+  expect(focused()).toBe("First");
+});
+
+it("does not focus a list hidden or made inert while deletion is pending", () => {
+  for (const attribute of ["aria-hidden", "inert"]) {
+    const restore = prepareStyleDeleteFocus("b");
+    row("b").remove();
+    page.setAttribute(attribute, attribute === "aria-hidden" ? "true" : "");
+    confirm.remove();
+    restore();
+    run();
+    expect(document.activeElement).toBe(document.body);
+    page.removeAttribute(attribute);
+    const replacement = document.createElement("div");
+    replacement.dataset.manualStyleRow = "b";
+    replacement.innerHTML = "<button data-manual-style-more>Second</button>";
+    page.insertBefore(replacement, row("c"));
+    document.body.append(confirm);
+    confirm.focus();
+  }
+});
+
+it("does not restore focus if the same style reappears as a new row", () => {
+  const restore = prepareStyleDeleteFocus("b");
+  const replacement = row("b").cloneNode(true);
+  row("b").replaceWith(replacement);
+  confirm.remove();
+  restore();
+  run();
+  expect(document.activeElement).toBe(document.body);
+});
+
 it("does not move focus if the row remains after a failed or stale deletion", () => {
   const restore = prepareStyleDeleteFocus("b");
   restore();

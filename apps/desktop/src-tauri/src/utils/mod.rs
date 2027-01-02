@@ -1,3 +1,4 @@
+pub mod diagnostics_export;
 mod encoding;
 pub mod log_sanitizer;
 pub mod strings;

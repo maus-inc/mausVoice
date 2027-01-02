@@ -252,7 +252,7 @@ export const TooltipDemo = () => {
     <>
       <DemoSection
         title="Tooltip + ConditionalTooltip + ToolParamsTooltip"
-        hint="Themed tooltip: 13px/550, radius 10, 8/12 padding, premiumSurface.rest."
+        hint="Themed tooltip: 13px/550, radius 10, 8/12 padding, tooltipBg / tooltipFg, tooltipSurface rim and lift."
       >
         <Matrix>
           <State label="default">
@@ -281,7 +281,7 @@ export const TooltipDemo = () => {
               params={{ path: "src/index.ts", reason: "hidden from display" }}
             />
             <Typography variant="bodySmall" color="text.secondary">
-              hover the ⓘ
+              Open the info button
             </Typography>
           </State>
           <State label="tool params · empty (renders null)">
@@ -294,7 +294,7 @@ export const TooltipDemo = () => {
       </DemoSection>
       <DemoSection
         title="BouncyTooltip (real component)"
-        hint="Real: absolute attention bubble on the surface ladder (level1 + hairline + soft lift, text.primary) — no more inverted slab. Motion settles: 0.25s rise entrance, then two 3px nudges (1.6s × 2), never infinite; nothing but the entrance under reduced motion. Exit fades down 0.2s."
+        hint="Real: absolute attention bubble on the tooltip paint (tooltipBg / tooltipFg + tooltipSurface rim and lift). Motion settles: 0.25s rise entrance, then two 3px nudges (1.6s × 2), never infinite; nothing but the entrance under reduced motion. Exit fades down 0.2s."
       >
         <Matrix>
           <State label="visible toggle" wide>

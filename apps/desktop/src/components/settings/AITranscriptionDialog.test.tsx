@@ -78,6 +78,12 @@ describe("AITranscriptionDialog audio transmission disclosure", () => {
         ),
       );
     });
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const titleId = dialog.getAttribute("aria-labelledby");
+    expect(titleId).toBeTruthy();
+    expect(document.getElementById(titleId!)?.textContent).toBe(
+      "AI transcription",
+    );
   };
 
   beforeEach(() => {
@@ -120,5 +126,24 @@ describe("AITranscriptionDialog audio transmission disclosure", () => {
     expect(text).toContain("provider-panel");
     expect(text).not.toContain(STREAMING_CLAIM);
     expect(text).not.toContain(BATCH_CLAIM);
+  });
+
+  it("keeps the close control outside the element that names the dialog", async () => {
+    openDialogWith();
+    await renderDialog();
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    const labelled = document.getElementById(
+      dialog.getAttribute("aria-labelledby")!,
+    )!;
+    // A control inside the labelling element folds its own accessible name into
+    // the dialog's, which announced this dialog as "AI transcription Close".
+    expect(labelled.textContent).toBe("AI transcription");
+    expect(labelled.querySelector("button")).toBeNull();
+    const closeControls = [...dialog.querySelectorAll("button")].filter(
+      (node) =>
+        (node.getAttribute("aria-label") ?? node.textContent ?? "").trim() ===
+        "Close",
+    );
+    expect(closeControls).toHaveLength(1);
   });
 });

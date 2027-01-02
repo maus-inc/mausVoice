@@ -49,6 +49,7 @@ const ANIMATED = [
   /titleBarShadow\./,
   /switchThumb\./,
   /switchTrack\./,
+  /sliderThumb\./,
   /keycap(Pressed)?\./,
   /tooltipSurface\./,
 ];

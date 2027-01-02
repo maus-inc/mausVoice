@@ -5,20 +5,24 @@ import dayjs from "dayjs";
 import { useCallback, useState } from "react";
 import { FormattedMessage, useIntl } from "react-intl";
 import { showErrorSnackbar } from "../../actions/app.actions";
-import { loadDictionary } from "../../actions/dictionary.actions";
-import { setLocalStorageValue } from "../../actions/local-storage.actions";
+import {
+  loadDictionary,
+  markDictionaryChecklist,
+} from "../../actions/dictionary.actions";
+import { getTermRepo } from "../../repos";
+import { trackDictionaryMutation } from "../../utils/dictionary-mutations";
 import { useAsyncEffect } from "../../hooks/async.hooks";
 import type { DictionaryState } from "../../state/dictionary.state";
 import { getAppState, produceAppState, useAppStore } from "../../store";
 import { createId } from "../../utils/id.utils";
+import { getLogger } from "../../utils/log.utils";
 import { withLocalDataWrite } from "../../utils/local-data-write-gate";
 import { createDictionaryTerm } from "../../utils/term-mutation-queue";
-import { EmptyState } from "../common/EmptyState";
-import { EmptyStateArt } from "../common/empty-state-art";
 import { ListLoadErrorState } from "../common/ListLoadErrorState";
 import { ScrollListPage } from "../common/ScrollListPage";
 import { useSkeletonBarSx } from "../common/skeleton-bar.styles";
 import { AddTermDialog } from "./AddTermDialog";
+import { DictionaryEmptyState } from "./DictionaryEmptyState";
 import { DictionaryRow } from "./DictionaryRow";
 
 const DICTIONARY_SKELETON_WIDTHS = [
@@ -64,6 +68,18 @@ const retryDictionaryLoad = async () => {
   }
 };
 
+// A rejected response may follow a committed write. Refresh in the background
+// so the list can show it, but never treat a read (which can race a late write)
+// as proof of the outcome or delay the warning if the read hangs.
+const refreshAfterUnconfirmedWrite = (): void => {
+  void loadDictionary().catch((error) => {
+    getLogger().warning(
+      "Could not refresh dictionary after an unconfirmed save",
+      error,
+    );
+  });
+};
+
 // Module scope so the nested save callbacks stay shallow enough to read; the
 // term itself carries no component state.
 const addTerm = async (
@@ -94,7 +110,7 @@ const addTerm = async (
               draft.termById[created.id] = created;
             }, lease);
           }
-          setLocalStorageValue("mausvoice:checklist-dictionary", true, lease);
+          markDictionaryChecklist(lease);
         },
         (error) => {
           produceAppState((draft) => {
@@ -103,15 +119,49 @@ const addTerm = async (
               (termId) => termId !== newTerm.id,
             );
           }, lease);
-          showErrorSnackbar(error);
+          throw error;
         },
         lease,
       );
     });
   } catch (error) {
-    showErrorSnackbar(error);
+    getLogger().warning("Could not confirm dictionary term creation", error);
+    refreshAfterUnconfirmedWrite();
+    throw error;
   }
 };
+
+// Do not expose rows until the whole transaction has committed. In particular,
+// edits cannot race inserts that have not yet reached SQLite. A rejected IPC
+// can still have committed, so the dialog retains its existing uncertainty UI.
+const addGlossaryBatch = (
+  values: string[],
+  signal: AbortSignal,
+): Promise<void> =>
+  withLocalDataWrite((lease) =>
+    trackDictionaryMutation(async () => {
+      if (signal.aborted) return;
+      const terms: Term[] = values.map((sourceValue) => ({
+        id: createId(),
+        createdAt: dayjs().toISOString(),
+        sourceValue,
+        destinationValue: "",
+        isReplacement: false,
+      }));
+      const created = await getTermRepo().createTermsAtomically(terms, lease);
+      produceAppState((draft) => {
+        for (const term of created) draft.termById[term.id] = term;
+        draft.dictionary.termIds = [
+          ...created.map((term) => term.id).reverse(),
+          ...draft.dictionary.termIds,
+        ];
+      }, lease);
+      markDictionaryChecklist(lease);
+    }),
+  ).catch((error) => {
+    refreshAfterUnconfirmedWrite();
+    throw error;
+  });
 
 export default function DictionaryPage() {
   const intl = useIntl();
@@ -123,11 +173,10 @@ export default function DictionaryPage() {
     await retryDictionaryLoad();
   }, []);
 
-  const handleAddGlossaryTerms = useCallback(async (terms: string[]) => {
-    for (const term of terms) {
-      await addTerm(term, "", false);
-    }
-  }, []);
+  const handleAddGlossaryTerms = useCallback(
+    (terms: string[], signal: AbortSignal) => addGlossaryBatch(terms, signal),
+    [],
+  );
 
   const handleAddReplacement = useCallback(
     async (source: string, destination: string) => {
@@ -146,17 +195,21 @@ export default function DictionaryPage() {
       <ScrollListPage
         title={<FormattedMessage defaultMessage="Dictionary" />}
         subtitle={
-          <FormattedMessage defaultMessage="mausVoice may misunderstand you on occasion. Add glossary terms to bias recognition toward the names and words you use, or define a replacement rule to fix the spelling automatically." />
+          termIds.length > 0 ? (
+            <FormattedMessage defaultMessage="mausVoice may misunderstand you on occasion. Add glossary terms to bias recognition toward the names and words you use, or define a replacement rule to fix the spelling automatically." />
+          ) : undefined
         }
         action={
-          <Button
-            data-dictionary-add
-            variant="text"
-            startIcon={<Plus size={16} strokeWidth={1.9} />}
-            onClick={() => setIsAddDialogOpen(true)}
-          >
-            <FormattedMessage defaultMessage="Add" />
-          </Button>
+          termIds.length > 0 ? (
+            <Button
+              data-dictionary-add
+              variant="text"
+              startIcon={<Plus size={16} strokeWidth={2} />}
+              onClick={() => setIsAddDialogOpen(true)}
+            >
+              <FormattedMessage defaultMessage="Add" />
+            </Button>
+          ) : undefined
         }
         loading={isInitialLoading}
         loadingState={
@@ -173,20 +226,7 @@ export default function DictionaryPage() {
               onRetry={() => void retryDictionaryLoad()}
             />
           ) : (
-            <EmptyState
-              art={<EmptyStateArt variant="dictionary" />}
-              title={
-                <FormattedMessage defaultMessage="No dictionary terms yet" />
-              }
-              description={
-                <FormattedMessage defaultMessage="Add a term when mausVoice mishears a name or a word." />
-              }
-              action={{
-                label: <FormattedMessage defaultMessage="Add a term" />,
-                onClick: () => setIsAddDialogOpen(true),
-                icon: <Plus size={16} strokeWidth={1.9} />,
-              }}
-            />
+            <DictionaryEmptyState onAdd={() => setIsAddDialogOpen(true)} />
           )
         }
         items={termIds}

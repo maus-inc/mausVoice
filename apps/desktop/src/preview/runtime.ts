@@ -241,6 +241,26 @@ const isSafeInteger = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value);
 
 const asRecord = (value: unknown): WireRecord => value as WireRecord;
+
+const PREVIEW_BATCH_TERM_FIELDS = {
+  id: "string",
+  createdAt: "number",
+  createdByUserId: "string",
+  sourceValue: "string",
+  destinationValue: "string",
+  isReplacement: "boolean",
+  isDeleted: "boolean",
+} as const;
+
+// Match the native Term shape before mutating any preview rows.
+const isPreviewBatchTerm = (value: unknown): value is WireRecord => {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const term = asRecord(value);
+  const matchesFields = Object.entries(PREVIEW_BATCH_TERM_FIELDS).every(
+    ([field, type]) => typeof term[field] === type,
+  );
+  return matchesFields && isSafeInteger(term.createdAt);
+};
 const isDenseStringArray = (value: unknown): value is string[] => {
   if (!Array.isArray(value)) return false;
   for (let index = 0; index < value.length; index += 1) {
@@ -623,17 +643,66 @@ const PREVIEW_BACKUP_RESTORE_STAGES = [
   ["restoring", 100, 700],
 ] as const;
 
+// Ollama tags and Azure deployment names read differently on screen, so each
+// catalog shape answers with names that belong to it.
+const PREVIEW_OLLAMA_MODELS = [
+  "llama3.2:3b",
+  "qwen2.5:7b",
+  "mistral-small:latest",
+];
+
+const PREVIEW_AZURE_DEPLOYMENTS = ["gpt-4o-mini", "gpt-4.1-mini", "o4-mini"];
+
+const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "localhost", "[::1]"]);
+
+const stripTrailingSlashes = (path: string): string => {
+  let end = path.length;
+  while (end > 0 && path[end - 1] === "/") end -= 1;
+  return path.slice(0, end);
+};
+
+// Each catalog path answers with the shape its own provider returns, so the
+// Ollama and OpenAI Compatible pickers never look like the same source.
+const PREVIEW_MODEL_CATALOGS: [
+  matches: (path: string) => boolean,
+  body: unknown,
+][] = [
+  [
+    (path) => path === "/api/tags",
+    { models: PREVIEW_OLLAMA_MODELS.map((name) => ({ name })) },
+  ],
+  [
+    (path) => path === "/openai/models",
+    { data: PREVIEW_AZURE_DEPLOYMENTS.map((id) => ({ id })) },
+  ],
+  [
+    (path) => path === "/v1/models" || path.endsWith("/models"),
+    { data: PREVIEW_OLLAMA_MODELS.map((id) => ({ id })) },
+  ],
+  [(path) => path === "", { status: "ok" }],
+];
+
+const previewCatalogBody = (path: string): unknown => {
+  const catalog = PREVIEW_MODEL_CATALOGS.find(([matches]) => matches(path));
+  if (!catalog) throw new PreviewOperationError("network provider request");
+  return catalog[1];
+};
+
 class PreviewRuntime {
   private database: PreviewDatabase = toDatabase(
     createPreviewScenario("populated").data,
   );
   private scenario: PreviewScenarioId = "populated";
+  private writeGeneration = 0;
   private backupCancelled = false;
+  private backupRestoreState: "running" | "pending" | null = null;
   private readonly inFlightSaveTimers = new Set<
     ReturnType<typeof setTimeout>
   >();
 
   reset(scenario: PreviewScenarioId): void {
+    this.writeGeneration += 1;
+    this.backupRestoreState = null;
     for (const timer of this.inFlightSaveTimers) {
       globalThis.clearTimeout(timer);
     }
@@ -816,11 +885,17 @@ class PreviewRuntime {
    * rejection rather than a synchronous throw.
    */
   invoke(command: string, args: WireRecord = {}): Promise<unknown> {
-    return Promise.resolve().then(() =>
-      command.startsWith("backup_")
+    return Promise.resolve().then(() => {
+      if (
+        command === "private_http_request" ||
+        command === "openai_compatible_http_request"
+      ) {
+        return this.dispatchPrivateHttp(args);
+      }
+      return command.startsWith("backup_")
         ? this.dispatchBackup(command, args)
-        : this.dispatch(command, args),
-    );
+        : this.dispatch(command, args);
+    });
   }
 
   private upsertUser(user: WireRecord): WireRecord {
@@ -892,6 +967,9 @@ class PreviewRuntime {
         return this.dispatchVoiceActivation(command);
       case "clear":
       case "complete":
+        if (this.backupRestoreState !== null)
+          throw new Error("Local data is being cleared");
+        if (command.startsWith("clear_")) this.writeGeneration += 1;
         // The desktop command wipes the SQLite database and the managed audio
         // directory, and the settings dialog reloads the window straight after.
         // Emptying the preview's tables keeps that call sequence drivable from
@@ -956,26 +1034,64 @@ class PreviewRuntime {
     }
   }
 
+  private assertWritable(generation: unknown): void {
+    if (this.backupRestoreState !== null || generation !== this.writeGeneration)
+      throw new Error("Local data is being cleared");
+  }
+
+  private assertUnusedTermIds(terms: WireRecord[]): void {
+    const ids = terms.map((term) => String(term.id));
+    const distinct = new Set(ids);
+    const conflicts =
+      distinct.size !== ids.length ||
+      ids.some((id) => this.database.terms.has(id));
+    if (conflicts) throw new Error("Term batch contains a conflicting ID");
+  }
+
+  private createTermBatch(args: WireRecord): WireRecord[] {
+    this.assertWritable(args.generation);
+    if (!Array.isArray(args.terms) || !args.terms.every(isPreviewBatchTerm))
+      throw new Error("Invalid term batch");
+    const terms = args.terms.map((term) => clone(asRecord(term)));
+    this.assertUnusedTermIds(terms);
+    for (const term of terms) this.database.terms.set(String(term.id), term);
+    return clone(terms);
+  }
+
   private dispatchTerm(command: string, args: WireRecord): unknown {
-    switch (command) {
-      case "term_list":
-        return getList(this.database.terms).filter(
-          (term) => term.isDeleted !== true,
-        );
-      case "term_create":
-      case "term_update": {
-        const term = clone(asRecord(args.term));
-        this.database.terms.set(String(term.id), term);
-        return clone(term);
-      }
-      case "term_delete": {
-        const term = this.database.terms.get(String(args.id));
-        if (term) term.isDeleted = true;
-        return undefined;
-      }
-      default:
-        return this.invokeHistory(command, args);
-    }
+    const handlers: Record<string, (payload: WireRecord) => unknown> = {
+      term_list: () =>
+        getList(this.database.terms).filter((term) => term.isDeleted !== true),
+      term_create_batch: (payload) => this.createTermBatch(payload),
+      term_create: (payload) =>
+        this.createTermBatch({ ...payload, terms: [payload.term] })[0],
+      term_update: (payload) => this.updateTerm(payload),
+      term_delete: (payload) => this.deleteTerm(payload),
+    };
+    const handler = handlers[command];
+    return handler ? handler(args) : this.invokeHistory(command, args);
+  }
+
+  private updateTerm(args: WireRecord): unknown {
+    this.assertWritable(args.generation);
+    const term = clone(asRecord(args.term));
+    const current = this.database.terms.get(String(term.id));
+    if (!current || current.isDeleted === true)
+      throw new Error("Term not found");
+    this.database.terms.set(String(term.id), {
+      ...current,
+      sourceValue: term.sourceValue,
+      destinationValue: term.destinationValue,
+      isReplacement: term.isReplacement,
+    });
+    return clone({ ...term, isDeleted: false });
+  }
+
+  private deleteTerm(args: WireRecord): unknown {
+    this.assertWritable(args.generation);
+    const term = this.database.terms.get(String(args.id));
+    if (term) term.isDeleted = true;
+    return undefined;
   }
 
   private dispatchTone(command: string, args: WireRecord): unknown {
@@ -997,6 +1113,42 @@ class PreviewRuntime {
     }
   }
 
+  /**
+   * Answers the loopback model-catalog probes the pickers make.
+   *
+   * `secureFetch` sends plaintext requests for user-configured endpoints
+   * through `private_http_request`, and the preview has no host to reach, so
+   * without this the Ollama and OpenAI Compatible model pickers stayed on their
+   * spinner for ever and could not be inspected. Only loopback hosts and the
+   * known catalog shapes are answered; anything else keeps the preview's rule
+   * that provider traffic is never invented here.
+   */
+  private dispatchPrivateHttp(args: WireRecord): unknown {
+    const path = this.loopbackCatalogPath(args);
+    const body = previewCatalogBody(path);
+    const encoded = btoa(JSON.stringify(body));
+    return {
+      status: 200,
+      headers: { "content-type": "application/json" },
+      bodyBase64: encoded,
+    };
+  }
+
+  private loopbackCatalogPath(args: WireRecord): string {
+    const request = asRecord(args.request);
+    const rawUrl = typeof request.url === "string" ? request.url : "";
+    let url: URL;
+    try {
+      url = new URL(rawUrl);
+    } catch {
+      throw new PreviewOperationError("Invalid provider URL");
+    }
+    const loopback =
+      url.protocol === "http:" && LOOPBACK_HOSTNAMES.has(url.hostname);
+    if (!loopback) throw new PreviewOperationError("network provider request");
+    return stripTrailingSlashes(url.pathname);
+  }
+
   private dispatchApiKey(command: string, args: WireRecord): unknown {
     switch (command) {
       case "api_key_list":
@@ -1014,7 +1166,7 @@ class PreviewRuntime {
           keyFull: null,
           credentialStatus: "usable",
           credentialIssue: null,
-          transcriptionModel: null,
+          transcriptionModel: rawInput.transcriptionModel ?? null,
           postProcessingModel: null,
           openRouterConfig: null,
         };
@@ -1792,8 +1944,18 @@ class PreviewRuntime {
       backup_inspect: () => this.inspectPreviewBackup(args),
       backup_restore: () => this.restorePreviewBackup(),
       backup_mark_restore_applied: () => null,
-      backup_complete_restore: () => null,
-      backup_abort_restore: () => null,
+      backup_complete_restore: () => {
+        if (this.backupRestoreState !== "pending")
+          throw new Error("No restored profile is waiting to be completed");
+        this.backupRestoreState = null;
+        return null;
+      },
+      backup_abort_restore: () => {
+        if (this.backupRestoreState === "running")
+          throw new Error("A backup operation is already in progress");
+        this.backupRestoreState = null;
+        return null;
+      },
       backup_recover_restore: () => "none",
       backup_cancel: () => {
         this.backupCancelled = true;
@@ -1809,13 +1971,14 @@ class PreviewRuntime {
     command: string,
     stages: readonly (readonly [string, number, number])[],
     cancelMessage: string,
+    isCurrent: () => boolean = () => true,
   ): Promise<void> {
     const runStage = async (index: number): Promise<void> => {
       const stage = stages[index];
       if (!stage) return;
       const [name, processedBytes, delayMs] = stage;
       await new Promise((resolve) => setTimeout(resolve, delayMs));
-      if (this.backupCancelled) {
+      if (this.backupCancelled || !isCurrent()) {
         throw new Error(cancelMessage);
       }
       await emit(BACKUP_PROGRESS_EVENT, {
@@ -1884,12 +2047,26 @@ class PreviewRuntime {
   }
 
   private async restorePreviewBackup(): Promise<unknown> {
+    if (this.backupRestoreState !== null)
+      throw new Error("Local data is being cleared");
+    this.backupRestoreState = "running";
+    this.writeGeneration += 1;
+    const generation = this.writeGeneration;
     this.backupCancelled = false;
-    await this.runPreviewBackupStages(
-      "backup_restore",
-      PREVIEW_BACKUP_RESTORE_STAGES,
-      "The operation was cancelled.",
-    );
+    try {
+      await this.runPreviewBackupStages(
+        "backup_restore",
+        PREVIEW_BACKUP_RESTORE_STAGES,
+        "The operation was cancelled.",
+        () => this.writeGeneration === generation,
+      );
+    } catch (error) {
+      if (this.writeGeneration === generation) this.backupRestoreState = null;
+      throw error;
+    }
+    if (this.writeGeneration !== generation)
+      throw new Error("The operation was cancelled.");
+    this.backupRestoreState = "pending";
     return {
       counts: PREVIEW_BACKUP_COUNTS,
       credentialsRestored: 2,
@@ -1902,8 +2079,13 @@ class PreviewRuntime {
   }
 
   private invokeSystem(command: string): unknown {
-    // The native write generation is fixed for a preview session, which keeps
-    // the real hotkey sync call sequence compatible without simulating a clear.
+    // Dictionary writes model generation changes at preview clear/reset; the
+    // hotkey stub still uses its fixed synthetic token.
+    if (command === "get_local_data_write_generation") {
+      if (this.backupRestoreState !== null)
+        throw new Error("Local data is being cleared");
+      return this.writeGeneration;
+    }
     if (command === "get_hotkey_sync_generation") return 0;
     // These commands exist only so a page can drive the same call sequence
     // the desktop does. None of them reports anything back, so they share one
