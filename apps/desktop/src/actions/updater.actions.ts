@@ -260,6 +260,23 @@ export const refreshUpdatesForChannelChange = async (): Promise<void> => {
 const offerMatchesChannel = () =>
   getAppState().updater.offeredChannel === preferredChannel();
 
+/**
+ * True when the slice alone has something to show: a package waiting on the
+ * app to settle, a manual install, or a failure the person has not read yet.
+ * A successful install releases the native offer before the relaunch, so the
+ * control must reopen on this state rather than start a check that would
+ * replace it.
+ */
+const hasRetainedUpdateState = (): boolean => {
+  const { status, errorMessage, relaunchPending, requiresManualInstall } =
+    getAppState().updater;
+  return (
+    relaunchPending ||
+    requiresManualInstall ||
+    (status === "error" && errorMessage !== null)
+  );
+};
+
 export const openUpdateDialog = async (): Promise<void> => {
   if (
     !checkingPromise &&
@@ -275,6 +292,13 @@ export const openUpdateDialog = async (): Promise<void> => {
       if (draft.updater.status !== "error") {
         draft.updater.errorMessage = null;
       }
+    });
+    return;
+  }
+
+  if (!checkingPromise && hasRetainedUpdateState()) {
+    produceAppState((draft) => {
+      draft.updater.dialogOpen = true;
     });
     return;
   }

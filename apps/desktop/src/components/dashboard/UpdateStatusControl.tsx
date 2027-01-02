@@ -13,6 +13,7 @@ import {
   updaterSpinSeconds,
 } from "../../styles/motion";
 import { chromeInk } from "../../styles/chrome";
+import { visuallyHidden } from "../../styles/a11y";
 
 /** 32 matches the footer row height, so the hit area fills the row. */
 const BUTTON_SIZE = 32;
@@ -271,14 +272,7 @@ export const UpdateStatusControl = () => {
         component="span"
         role="status"
         aria-live="polite"
-        sx={{
-          position: "absolute",
-          width: 1,
-          height: 1,
-          overflow: "hidden",
-          clip: "rect(0 0 0 0)",
-          whiteSpace: "nowrap",
-        }}
+        sx={visuallyHidden}
       >
         {announcement}
       </Box>

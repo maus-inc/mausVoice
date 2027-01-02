@@ -6,6 +6,7 @@
     "width": 1152,
     "height": 720
   },
+  "locale": "en-US",
   "colorScheme": "dark",
   "fps": 30,
   "captureFps": 60,

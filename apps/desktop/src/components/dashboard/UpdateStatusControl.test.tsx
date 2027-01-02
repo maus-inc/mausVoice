@@ -102,10 +102,10 @@ describe("UpdateStatusControl", () => {
   };
 
   const arc = (): SVGCircleElement => {
-    const circles = container.querySelectorAll("circle");
+    const circles = container.querySelectorAll<SVGCircleElement>("circle");
     const drawn = circles[1];
     if (!drawn) throw new Error("Progress ring not rendered");
-    return drawn as unknown as SVGCircleElement;
+    return drawn;
   };
 
   const arcFraction = (): number => {

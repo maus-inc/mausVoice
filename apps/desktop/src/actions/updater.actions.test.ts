@@ -519,6 +519,47 @@ describe("persistent update lifecycle", () => {
     expect(errorMessage).toBe("signature verification failed");
   });
 
+  it("reopens the restart status once an install has released the offer", async () => {
+    await seedOffer();
+    updaterMock.hasAvailableUpdate.mockReturnValue(false);
+    setAppState((state) => ({
+      ...state,
+      updater: {
+        ...state.updater,
+        dialogOpen: false,
+        status: "installing",
+        relaunchPending: true,
+      },
+    }));
+    updaterMock.checkForUpdate.mockClear();
+
+    await openUpdateDialog();
+
+    expect(getAppState().updater.dialogOpen).toBe(true);
+    expect(updaterMock.checkForUpdate).not.toHaveBeenCalled();
+  });
+
+  it("keeps the restart explanation when the control reopens after a failed relaunch", async () => {
+    updaterMock.hasAvailableUpdate.mockReturnValue(false);
+    setAppState((state) => ({
+      ...state,
+      updater: {
+        ...state.updater,
+        dialogOpen: false,
+        status: "error",
+        errorMessage: "Restart mausVoice to finish the update.",
+      },
+    }));
+    updaterMock.checkForUpdate.mockClear();
+
+    await openUpdateDialog();
+
+    const { dialogOpen, errorMessage } = getAppState().updater;
+    expect(dialogOpen).toBe(true);
+    expect(errorMessage).toBe("Restart mausVoice to finish the update.");
+    expect(updaterMock.checkForUpdate).not.toHaveBeenCalled();
+  });
+
   it("hides the dialog without snoozing once a download has started", async () => {
     await seedOffer();
     setAppState((state) => ({
