@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { latestSnackbarMessage } from "../../test/helpers/snackbar";
 import type { Transcription, UserPreferences } from "@maus-inc/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { INITIAL_APP_STATE } from "../state/app.state";
@@ -354,7 +355,7 @@ describe("storeTranscription audio retention", () => {
     await detached;
     expect(eventuallySaved?.transcript).toBe("hello world");
     expect(createTranscriptionMock).toHaveBeenCalledTimes(1);
-    expect(getAppState().snackbarMessage).toContain("may still be saved later");
+    expect(latestSnackbarMessage()).toContain("may still be saved later");
   });
 
   it.each(SUPPORTED_LOCALES)(
@@ -371,7 +372,7 @@ describe("storeTranscription audio retention", () => {
         await storeTranscription(
           buildInput({ audio: { samples: [], sampleRate: 16000 } }),
         );
-        expect(getAppState().snackbarMessage).toBe(
+        expect(latestSnackbarMessage()).toBe(
           getMessagesForLocale(locale)[
             "could_not_confirm_that_the_transcript_was_saved_it_may_still"
           ],

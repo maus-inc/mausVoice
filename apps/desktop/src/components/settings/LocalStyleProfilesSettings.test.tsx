@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { latestSnackbarMessage } from "../../../test/helpers/snackbar";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { IntlProvider } from "react-intl";
@@ -365,7 +366,7 @@ describe("LocalStyleProfilesSettings", () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(
       warning,
     );
-    expect(getAppState().snackbarMessage).not.toBe(warning);
+    expect(latestSnackbarMessage()).not.toBe(warning);
 
     // A later acknowledgement does not settle an earlier detached write.
     await act(async () => {
@@ -408,9 +409,7 @@ describe("LocalStyleProfilesSettings", () => {
 
     expect(getAppState().settings.localStyleSaveUnconfirmed).toBe(false);
     expect(container.querySelector('[role="alert"]')).toBeNull();
-    expect(getAppState().snackbarMessage).toContain(
-      "so this change was not saved",
-    );
+    expect(latestSnackbarMessage()).toContain("so this change was not saved");
   });
 
   it("reports a rejection that arrives after the editor was unmounted", async () => {
@@ -440,7 +439,7 @@ describe("LocalStyleProfilesSettings", () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toContain(
       "The style change could not be confirmed and may apply later.",
     );
-    expect(getAppState().snackbarMessage).toContain(
+    expect(latestSnackbarMessage()).toContain(
       "The style change could not be confirmed and may apply later.",
     );
   });
@@ -477,7 +476,7 @@ describe("LocalStyleProfilesSettings", () => {
         reject(new Error("response lost"));
         await Promise.resolve();
       });
-      expect(getAppState().snackbarMessage).toContain(
+      expect(latestSnackbarMessage()).toContain(
         "The style change could not be confirmed and may apply later.",
       );
     },

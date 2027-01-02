@@ -60,10 +60,9 @@ export const setSnackbar = (
   if (overflow > 0) {
     draft.snackbarRequests.splice(0, overflow);
   }
-  // The scalars stay as a mirror of the newest request. They used to be the
-  // only copy, so a second message raised in the same tick overwrote the first
-  // and the first was never shown; the queue above is the real store now.
-  draft.snackbarMessage = message;
+  // The counter is what SnackbarEmitter re-runs on. It used to be the only
+  // store, so a second message raised in the same tick overwrote the first and
+  // the first was never shown; the queue above is the real store now.
   draft.snackbarCounter = counter;
 };
 

@@ -142,8 +142,4 @@ it("keeps the newest requests when the queue overflows", () => {
   expect(requests).toHaveLength(SNACKBAR_QUEUE_LIMIT);
   expect(requests[0].message).toBe("message 5");
   expect(requests.at(-1)?.message).toBe(`message ${SNACKBAR_QUEUE_LIMIT + 4}`);
-  // The scalar mirror still describes the newest request, not the trim.
-  expect(getAppState().snackbarMessage).toBe(
-    `message ${SNACKBAR_QUEUE_LIMIT + 4}`,
-  );
 });

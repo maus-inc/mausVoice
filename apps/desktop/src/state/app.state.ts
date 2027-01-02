@@ -197,8 +197,6 @@ export type AppState = VoiceSampleDeleteState & {
    * "Upload failed" must not resolve to "Saved".
    */
   snackbarRequests: SnackbarRequest[];
-  /** Mirrors the newest request, for the readers that only care about that. */
-  snackbarMessage?: string;
   snackbarCounter: number;
 
   /** Accumulated dictation segments while no editable target was focused.

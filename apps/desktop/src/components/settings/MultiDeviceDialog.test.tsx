@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { latestSnackbarMessage } from "../../../test/helpers/snackbar";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { IntlProvider } from "react-intl";
@@ -594,7 +595,7 @@ it("rejects receiver ports outside the native transport range without saving", a
     });
     expect(savePort).not.toHaveBeenCalled();
     expect(input.value).toBe("65536");
-    expect(getAppState().snackbarMessage).toBe(
+    expect(latestSnackbarMessage()).toBe(
       "Receiver port must be between 1 and 65535.",
     );
     act(() => {
@@ -815,7 +816,7 @@ it.each([
                       "start:3000",
                     ],
       );
-      expect(getAppState().snackbarMessage).toBe(
+      expect(latestSnackbarMessage()).toBe(
         scenario === "clear"
           ? "Error: bind failure"
           : scenario === "restored" ||
