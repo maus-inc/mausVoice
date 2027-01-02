@@ -281,7 +281,9 @@ describe("writing style switch channels share one state transition", () => {
       await expect(deleteTone("email")).resolves.toBeUndefined();
       expect(getAppState().toneById.email).toBeUndefined();
       expect(getAppState().userPrefs?.activeToneId).toBeNull();
-      expect(getAppState().snackbarMode).toBe("error");
+      expect(getAppState().snackbarRequests).toContainEqual(
+        expect.objectContaining({ mode: "error" }),
+      );
       expect(getAppState().snackbarMessage).toContain(
         "Style deleted, but its default setting could not be saved",
       );

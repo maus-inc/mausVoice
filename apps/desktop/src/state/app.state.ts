@@ -77,7 +77,6 @@ export type SnackbarRequest = {
   message: string;
   mode: SnackbarMode;
   duration: number;
-  transitionDuration?: number;
   action?: SnackbarAction;
   /** Opt into a scrollable compact layout for long, persistent notices. */
   compactScrollable?: boolean;
@@ -201,10 +200,6 @@ export type AppState = VoiceSampleDeleteState & {
   /** Mirrors the newest request, for the readers that only care about that. */
   snackbarMessage?: string;
   snackbarCounter: number;
-  snackbarMode: SnackbarMode;
-  snackbarDuration: number;
-  snackbarTransitionDuration?: number;
-  snackbarAction?: SnackbarAction;
 
   /** Accumulated dictation segments while no editable target was focused.
    *  Drained on the first editable-focus event or on transcription completion.
@@ -265,9 +260,6 @@ export const INITIAL_APP_STATE: AppState = {
   initialized: false,
   snackbarRequests: [],
   snackbarCounter: 0,
-  snackbarMode: "info",
-  snackbarDuration: 3000,
-  snackbarTransitionDuration: undefined,
   dictationBacklog: [],
   dictationBacklogNonce: 0,
   dictationBacklogOwner: null,

@@ -95,5 +95,7 @@ it("continues later intents from the reloaded user after a save fails", async ()
   await expect(first).rejects.toThrow("disk full");
   await second;
   expect(new Set(active())).toEqual(new Set(["default", "chat"]));
-  expect(getAppState().snackbarMode).toBe("error");
+  expect(getAppState().snackbarRequests).toContainEqual(
+    expect.objectContaining({ mode: "error" }),
+  );
 });

@@ -29,7 +29,6 @@ export const SNACKBAR_QUEUE_LIMIT = 20;
 
 export type ShowSnackbarOpts = {
   duration?: number;
-  transitionDuration?: number;
   mode?: SnackbarMode;
   action?: SnackbarAction;
   compactScrollable?: boolean;
@@ -48,7 +47,6 @@ export const setSnackbar = (
     message,
     mode,
     duration,
-    transitionDuration: opts?.transitionDuration,
     action: opts?.action,
     compactScrollable: opts?.compactScrollable,
   });
@@ -67,10 +65,6 @@ export const setSnackbar = (
   // and the first was never shown; the queue above is the real store now.
   draft.snackbarMessage = message;
   draft.snackbarCounter = counter;
-  draft.snackbarMode = mode;
-  draft.snackbarDuration = duration;
-  draft.snackbarTransitionDuration = opts?.transitionDuration;
-  draft.snackbarAction = opts?.action;
 };
 
 export const registerUsers = (draft: AppState, users: User[]): void => {
