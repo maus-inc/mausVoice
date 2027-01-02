@@ -124,7 +124,8 @@ script driving `playwright-core` with `PLAYWRIGHT_CHROMIUM_PATH=/tmp/chr/chromiu
 `/tmp/ui-capture-deps/node_modules/playwright-core/index.mjs` directly, because ESM ignores
 `NODE_PATH`.
 
-Measured at 1180 by 820 and 430 by 620, in both colour schemes:
+Measured at 1180 by 820 and 430 by 620, in both colour schemes. Ten surface groups carry
+runtime evidence; the remaining candidates in the table above are still syntactic only:
 
 | Surface | Route | What was verified |
 | --- | --- | --- |
@@ -136,6 +137,8 @@ Measured at 1180 by 820 and 430 by 620, in both colour schemes:
 | thread options menu | `/dashboard/chats` | opens on a real click for a row that is not selected, Escape returns focus to the button, holds at 430 by 620 with the list drawer open |
 | thread delete | `/dashboard/chats` | the row disappears, the menu closes, focus moves to the next thread rather than the body |
 | history actions | `/dashboard/transcriptions` | Tab reaches Play, Copy text, Retranscribe, Options, Show more and Details in order, per row |
+| new style wizard | `/dashboard/styling` | Escape after typing a name opens the discard confirm instead of dropping the input |
+| discard confirm | `/dashboard/styling` | stacks over the wizard at both widths, ten Tab presses stay inside it, Escape closes only the confirm, the wizard keeps the typed name, focus returns to the input |
 
 Two negative results matter as much as the passes. ArrowDown in the history context menu keeps DOM
 focus on the `role="menu"` element and moves `aria-activedescendant` instead, which is a correct
