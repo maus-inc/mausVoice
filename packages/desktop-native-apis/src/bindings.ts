@@ -682,7 +682,7 @@ async pairedRemoteDeviceUpsert(args: PairedRemoteDeviceUpsertArgs) : Promise<Res
     else return { status: "error", error: e  as any };
 }
 },
-async paste(text: string, keybind: string | null, skipClipboardRestore: boolean | null) : Promise<Result<PasteOutcome, string>> {
+async paste(text: string, keybind: string | null, skipClipboardRestore: boolean | null) : Promise<Result<PasteOutcome, PasteError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("paste", { text, keybind, skipClipboardRestore }) };
 } catch (e) {
@@ -1792,6 +1792,29 @@ export type NativeSetupStatus = "ready" | "needs-setup" | "needs-restart"
 export type PairedRemoteDevice = { id: string; name: string; platform: string; role: string; sharedSecret: string; pairedAt: string; lastSeenAt?: string | null; lastKnownAddress?: string | null; trusted?: boolean }
 export type PairedRemoteDeviceDeleteArgs = { id: string }
 export type PairedRemoteDeviceUpsertArgs = { id: string; name: string; platform: string; role: string; sharedSecret: string; pairedAt: string; lastSeenAt?: string | null; lastKnownAddress?: string | null; trusted?: boolean }
+/**
+ * Why a paste did not deliver the text, in the shape the renderer routes on.
+ * 
+ * A partial delivery is not a failure the renderer may retry: the field holds
+ * a prefix, and sending the full text again types that prefix twice. The two
+ * kinds therefore cross the boundary instead of one string that reads the same
+ * for both.
+ */
+export type PasteError = { kind: PasteErrorKind; 
+/**
+ * The reason, for a log or a tool error. Not shown in a notification.
+ */
+detail: string }
+export type PasteErrorKind = 
+/**
+ * The field received none of the text, so the caller may try again.
+ */
+"nothing_delivered" | 
+/**
+ * Text may have landed: simulated typing typed a prefix, or a posted
+ * keystroke went unconfirmed. Re-sending would duplicate what arrived.
+ */
+"partial_typing"
 export type PasteKeybindSupport = "disabled" | "per-app" | "global"
 export type PasteOutcome = "pasted" | "copied_to_clipboard"
 export type PasteTargetState = "editable" | "not_editable" | "unknown"

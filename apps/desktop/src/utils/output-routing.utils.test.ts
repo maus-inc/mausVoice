@@ -3,8 +3,10 @@ import {
   insertLocalTranscriptOutputViaPaste,
   insertLocalTranscriptOutputViaTyping,
   drainDictationBacklog,
+  OutputDeliveryError,
   resolveInsertionMethod,
   routeTranscriptOutput,
+  TypingDeliveryError,
 } from "./output-routing.utils";
 
 const {
@@ -205,23 +207,6 @@ describe("routeTranscriptOutput hands-free delay", () => {
     await vi.advanceTimersByTimeAsync(3000);
     await routing;
 
-    expect(invokeMock).toHaveBeenCalledTimes(1);
-  });
-
-  it("draws no Inserting label for a take that must not label the pill", async () => {
-    const { sendPillStageText } = await import("./overlay.utils");
-    vi.mocked(sendPillStageText).mockClear();
-
-    const routing = routeTranscriptOutput({
-      text: "final words",
-      mode: "dictation",
-      currentAppId: null,
-      suppressProgressLabel: true,
-    });
-    await vi.advanceTimersByTimeAsync(3000);
-    await routing;
-
-    expect(sendPillStageText).not.toHaveBeenCalled();
     expect(invokeMock).toHaveBeenCalledTimes(1);
   });
 
@@ -627,6 +612,57 @@ describe("insertLocalTranscriptOutputViaTyping", () => {
     finishTyping();
     await typing;
   });
+
+  it("wraps a failed simulate_type in a typed delivery error", async () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "simulate_type") {
+        return Promise.reject("could not type character at position 1");
+      }
+      return Promise.resolve(undefined);
+    });
+
+    await expect(
+      insertLocalTranscriptOutputViaTyping("AB", 5),
+    ).rejects.toBeInstanceOf(TypingDeliveryError);
+  });
+});
+
+describe("paste failures that a retry would duplicate", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+  });
+
+  it("reports a partial typing paste as a typed delivery error", async () => {
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "paste") {
+        return Promise.reject({
+          kind: "partial_typing",
+          detail: "clipboard paste failed (denied) and typing it did not",
+        });
+      }
+      return Promise.resolve(undefined);
+    });
+
+    // The command typed a prefix before it stopped, so the caller must treat
+    // the segment as partly delivered and not send it again.
+    await expect(
+      insertLocalTranscriptOutputViaPaste("AB", null),
+    ).rejects.toBeInstanceOf(TypingDeliveryError);
+  });
+
+  it("leaves a paste that delivered nothing as a retryable failure", async () => {
+    const refusal = { kind: "nothing_delivered", detail: "paste blocked" };
+    invokeMock.mockImplementation((cmd: string) => {
+      if (cmd === "paste") return Promise.reject(refusal);
+      return Promise.resolve(undefined);
+    });
+
+    // Nothing reached the field, so the text stays in the backlog for the next
+    // drain and the error must not look like a partial delivery.
+    await expect(insertLocalTranscriptOutputViaPaste("AB", null)).rejects.toBe(
+      refusal,
+    );
+  });
 });
 
 describe("simulated typing route hooks", () => {
@@ -1023,6 +1059,44 @@ describe("dictation backlog lease", () => {
       drainDictationBacklog("mine", null, {}, "take-2"),
     ).resolves.toEqual({ delivered: false, copiedToClipboard: false });
     expect(invokeMock).not.toHaveBeenCalled();
+  });
+
+  it("clears the backlog when a typing drain fails partway", async () => {
+    // A typing failure can leave part of the combined text in the field, so a
+    // later drain must not type the same backlog again.
+    const state = installBacklog(["AB"]);
+    installWindowMock();
+    getPrefsMock.mockReturnValue({ insertionMethod: "type", typingSpeedMs: 0 });
+    invokeMock.mockImplementation((cmd: string) =>
+      cmd === "simulate_type"
+        ? Promise.reject(new Error("injection failed"))
+        : Promise.resolve(undefined),
+    );
+
+    try {
+      await expect(
+        drainDictationBacklog(undefined, null, {}, undefined),
+      ).rejects.toBeInstanceOf(TypingDeliveryError);
+      expect(state.dictationBacklog).toEqual([]);
+    } finally {
+      delete (globalThis as { window?: unknown }).window;
+    }
+  });
+
+  it("keeps the backlog when a non-typing drain fails", async () => {
+    const state = installBacklog(["keep me"]);
+    getPrefsMock.mockReturnValue({
+      insertionMethod: "paste",
+      typingSpeedMs: 0,
+    });
+    invokeMock.mockRejectedValue(new Error("paste failed"));
+
+    const failure = drainDictationBacklog(undefined, null, {}, undefined);
+    // A paste that never started is reported as an output failure, so the
+    // strategy can tell it apart from typing that landed part of the text.
+    await expect(failure).rejects.toBeInstanceOf(OutputDeliveryError);
+    await expect(failure).rejects.toThrow("paste failed");
+    expect(state.dictationBacklog).toEqual(["keep me"]);
   });
 
   it("lets go of the backlog without clearing a newer owner's text", async () => {

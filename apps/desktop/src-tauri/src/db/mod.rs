@@ -34,6 +34,8 @@ pub const REMOVE_OPENCLAW_AGENT_MODE_MIGRATION_SQL: &str =
     include_str!("migrations/107_remove_openclaw_agent_mode.sql");
 pub const DROP_OPENCLAW_CREDENTIAL_COLUMNS_MIGRATION_SQL: &str =
     include_str!("migrations/108_drop_openclaw_credential_columns.sql");
+pub const DELETE_ZERO_WORD_BACKFILL_EVENTS_MIGRATION_SQL: &str =
+    include_str!("migrations/109_delete_zero_word_backfill_events.sql");
 pub const VOICE_ACTIVATION_MIGRATION_SQL: &str =
     include_str!("migrations/104_voice_activation.sql");
 
@@ -791,6 +793,14 @@ pub fn migrations() -> Vec<tauri_plugin_sql::Migration> {
             version: 108,
             description: "drop_openclaw_credential_columns",
             sql: DROP_OPENCLAW_CREDENTIAL_COLUMNS_MIGRATION_SQL,
+            kind: tauri_plugin_sql::MigrationKind::Up,
+        },
+        tauri_plugin_sql::Migration {
+            // Empty backfill events block later metering, so a database that ran
+            // the pre-guard backfill needs them removed once.
+            version: 109,
+            description: "delete_zero_word_backfill_events",
+            sql: DELETE_ZERO_WORD_BACKFILL_EVENTS_MIGRATION_SQL,
             kind: tauri_plugin_sql::MigrationKind::Up,
         },
     ]

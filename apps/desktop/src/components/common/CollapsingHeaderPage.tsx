@@ -9,13 +9,13 @@ import {
   type Theme,
 } from "@mui/material";
 import type { SystemStyleObject } from "@mui/system";
-import headerEdgeGrain from "../../assets/header-edge-grain.png";
 import { collapsingHeaderDisabledQuery } from "../../styles/motion";
 import {
   tipStackInset,
   tipStackInsetPadding,
 } from "../../styles/tip-stack-inset";
 import { containerQuery } from "../../styles/viewport";
+import { HeaderBandEdge, headerBandSurface } from "./HeaderBandEdge";
 import { ScrollArea } from "./ScrollArea";
 import { SCROLLBAR_LANE_WIDTH } from "./overlayScrollbar";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -91,14 +91,6 @@ const titleTypographySx: SxProps<Theme> = {
 };
 
 /**
- * The page surface. The band and the soft edge under it both take it from
- * here, so the edge can never read as a differently tinted strip glued to the
- * band.
- */
-const bandSurface = (theme: Theme): string =>
-  theme.vars?.palette.level0 ?? theme.palette.background.default;
-
-/**
  * The band's own contents stay clipped to the measured band, and the soft edge
  * paints outside it, so the clip lives on this box rather than on the sticky
  * band. `height: 100%` against the band's measured height clips; against the
@@ -109,72 +101,6 @@ const bandClipSx: SxProps<Theme> = {
   height: "100%",
   overflow: "hidden",
   overflowAnchor: "none",
-};
-
-/**
- * The soft edge: the band's own surface, progressively dissolved downward, over
- * a blurred backdrop of the body passing under it.
- *
- * Three parts make the dissolve:
- *
- * - The fill gives up opacity as it goes down, so the filtered backdrop reaches
- *   the screen through it instead of being painted over by a solid surface.
- * - The backdrop filter blurs the body that has sunk under the band.
- * - The mask fades the whole layer out at the bottom, blurred backdrop
- *   included, so the treatment melts into sharp content instead of ending on
- *   the edge of a blur.
- *
- * The fill is solid where it meets the band, because that pixel has to be the
- * band's own surface for the boundary to stop existing as a line.
- *
- * `opacity` is the engine's scroll ramp, not a transition: the scrollbar stays
- * the clock, and nothing here eases or lags.
- *
- * An engine that paints no backdrop filter still gets the dissolve from the
- * fading surface and the mask, over sharp content: never a rectangle, never a
- * fresh hard edge.
- */
-const headerEdgeSx: SxProps<Theme> = (theme) => {
-  const surface = bandSurface(theme);
-  return {
-    position: "absolute",
-    top: "100%",
-    left: 0,
-    right: 0,
-    height: HEADER_EDGE_HEIGHT,
-    pointerEvents: "none",
-    opacity: `var(${HEADER_EDGE_VAR}, 0)`,
-    backgroundImage: `linear-gradient(to bottom, ${surface} 0%, color-mix(in srgb, ${surface} 55%, transparent) 100%)`,
-    WebkitBackdropFilter: "blur(16px)",
-    backdropFilter: "blur(16px)",
-    // Declared prefixed first: WebKit engines take `-webkit-mask-image`, and the
-    // standard property follows so a browser that knows both keeps the last one.
-    WebkitMaskImage: "linear-gradient(to bottom, black 0%, transparent 100%)",
-    maskImage: "linear-gradient(to bottom, black 0%, transparent 100%)",
-    // Forced colours replace the surface variable, so the fade would paint a
-    // system colour over the first line that passes under the band. The
-    // treatment is decoration, and the platform's own boundary is the readable
-    // one.
-    "@media (forced-colors: active)": { display: "none" },
-  };
-};
-
-/**
- * Static grain over the fade, so the dissolve carries texture instead of
- * reading as a flat wash. It ramps in and out inside the edge: a texture that
- * started at full strength on the band's lower edge would draw the very line
- * the treatment exists to remove. The tile carries its own calibrated
- * amplitude, so there is no opacity to tune here.
- */
-const headerEdgeGrainSx: SxProps<Theme> = {
-  position: "absolute",
-  inset: 0,
-  backgroundImage: `url(${headerEdgeGrain})`,
-  backgroundRepeat: "repeat",
-  WebkitMaskImage:
-    "linear-gradient(to bottom, transparent 0%, black 45%, transparent 100%)",
-  maskImage:
-    "linear-gradient(to bottom, transparent 0%, black 45%, transparent 100%)",
 };
 
 const measureRootSx: SxProps<Theme> = {
@@ -468,7 +394,7 @@ export function CollapsingHeaderPage({
           sx={(theme) => ({
             // The page canvas is `level0`, so the sticky band must sit on the
             // same tier or it reads as an off-colour seam over the page.
-            backgroundColor: bandSurface(theme),
+            backgroundColor: headerBandSurface(theme),
             position: "sticky",
             [`@media ${collapsingHeaderDisabledQuery}`]: {
               position: "relative",
@@ -538,9 +464,7 @@ export function CollapsingHeaderPage({
               </Stack>
             </Container>
           </Box>
-          <Box aria-hidden data-header-edge="" sx={headerEdgeSx}>
-            <Box sx={headerEdgeGrainSx} />
-          </Box>
+          <HeaderBandEdge />
         </Box>
         {children}
         {collapseSpacer ? (

@@ -120,6 +120,7 @@ import {
   createDictationStopGate,
   resolveHeartbeatPhase,
   shouldAbortPublishIdle,
+  shouldReleasePublishIdle,
 } from "./dictation-stop-gate";
 import {
   createDictationTakeRegistry,
@@ -128,7 +129,6 @@ import {
 import {
   createDictationDeliveryQueue,
   settleBeforeRelease,
-  shouldDetachFinalize,
   shouldPublishTakeIdle,
   type DictationDeliverySlot,
 } from "./dictation-delivery-queue";
@@ -1452,6 +1452,18 @@ const combinePostProcessToasts = (
   };
 };
 
+/** The toast for text the field never took, shown whatever History did. */
+const buildDeliveryWarningToast = (
+  warnings: readonly string[],
+): PostProcessToastOptions | undefined =>
+  warnings.length === 0
+    ? undefined
+    : {
+        message: warnings.join(" "),
+        toastType: "error",
+        duration: 8_000,
+      };
+
 const notifyHistoryOutcome = (
   ctx: StopPathHistoryContext,
   historyEntryAvailable: boolean,
@@ -1667,6 +1679,17 @@ const createPostProcessStopResponse = async (
     `Post-processing complete: transcript=${transcript ? `${transcript.length} chars` : "empty"}, warnings=${postProcessWarnings.length}`,
   );
   recordDictationLifecycle(input.lifecycle, "finalization-completed");
+  // The result is the first moment the warning can be shown, and it must not
+  // wait for the History write: a slow or never-settling write would otherwise
+  // delay the only notice that the field is missing words.
+  const deliveryToast = buildDeliveryWarningToast(result.deliveryWarnings);
+  if (deliveryToast) {
+    fireAndForgetToast(
+      input.showToast,
+      deliveryToast,
+      "delivery warning toast",
+    );
+  }
   if (shouldSendIdle) {
     // Bounded, because this wait is the last thing between a finished take and
     // the slot the next one is queued behind: `sendIdle` dispatches `set_phase`
@@ -1821,25 +1844,6 @@ const startupCancelledTake = async (
   );
   return true;
 };
-
-/**
- * How a take captured from this stop will finish.
- *
- * Agent mode answers on the pill and never retires the surface; review-before-
- * insert holds the pill by design, so it stays serial. Everything else may
- * detach, which is the only case where the stop hands off and the pill goes idle
- * before the transcript lands.
- */
-const readTakeShape = (
-  isAgentMode: boolean,
-  reviewBeforeInsert: boolean,
-): { detached: boolean; retiresSurface: boolean } => ({
-  detached: shouldDetachFinalize({
-    mode: isAgentMode ? "agent" : "dictate",
-    reviewBeforeInsert,
-  }),
-  retiresSurface: !isAgentMode,
-});
 
 /**
  * The style and mode a take opens with, read once at its own stop.
@@ -2063,8 +2067,6 @@ type DictationTake = CancellableDictationTake & {
   lifecycle: DictationLifecycleTrace | null;
   isAgentMode: boolean;
   reviewBeforeInsert: boolean;
-  /** True when the pill was released before this take was finalized. */
-  detached: boolean;
   /**
    * Whether this take was started by a voice wake, and the phrases to trim. A
    * snapshot taken at stop, so a later take cannot overwrite the shared refs
@@ -2273,9 +2275,9 @@ export const DictationSideEffects = () => {
    * A new start takes the next value; nothing else does. That is what makes it
    * usable as the identity a cancel prompt is opened against, because the prompt
    * has to keep addressing the same utterance after the recording ended. The
-   * operation token cannot serve that purpose: retiring a detached stop
-   * invalidates it, so a prompt opened before the stop would stop matching the
-   * take it is meant to cancel.
+   * operation token cannot serve that purpose: retiring the stop invalidates it,
+   * so a prompt opened before the stop would stop matching the take it is meant
+   * to cancel.
    */
   const utteranceRef = useRef(0);
   /**
@@ -2728,12 +2730,24 @@ export const DictationSideEffects = () => {
    */
   const releaseStopGate = useCallback(() => {
     const idleWasHeld = stopGateRef.current.release();
+    // A teardown that is still closing the microphone publishes its own idle
+    // last, so a stop that finished first hands the phase over instead of
+    // painting a ready pill over a capture that has not stopped.
+    const teardownOwnsIdle = idleTeardownRef.current > 0;
+    const shouldPublish = shouldReleasePublishIdle({
+      idleWasHeld,
+      teardownOwnsIdle,
+    });
+    const idleOutcome = shouldPublish
+      ? "idle-follows"
+      : "idle-follows-teardown";
     lifecycleLogRef.current.record(
       "stop-gate-released",
-      idleWasHeld ? "idle-follows" : "no-idle-pending",
+      idleWasHeld ? idleOutcome : "no-idle-pending",
     );
     setIsStopping(false);
-    if (idleWasHeld) void publishIdle();
+    if (shouldPublish)
+      logOnRejection(publishIdle(), "Publishing idle after a stop");
   }, [publishIdle]);
 
   /**
@@ -2816,11 +2830,6 @@ export const DictationSideEffects = () => {
       // the worker waits out its start timeout, reports unavailable, and blocks
       // later hands-free starts.
       releaseWakeOnAbort(takeVoiceActivatedRef, declineWake);
-      // The counter this abort invalidated. A start admitted while the teardown
-      // below waits takes the next value, and the pill then belongs to that
-      // recording: publishing idle afterwards would paint a ready pill over a
-      // live microphone, and a press on it would be refused by the start guard.
-      const operationAtAbort = recordingOperationRef.current;
       audioIntakeSubscriptionFailedRef.current = false;
       liveProviderUnavailableRef.current = false;
       audioIntakeRef.current = null;
@@ -2891,14 +2900,9 @@ export const DictationSideEffects = () => {
         // Idle last: the pill may not advertise a press while the native stop
         // and the strategy cleanup are still running. Deferred while a stop
         // owns the gate, so an abort inside one cannot publish idle ahead of it
-        // either. Only while this abort still owns the operation: a recording
-        // admitted during the wait above owns the pill now.
-        if (
-          shouldAbortPublishIdle({
-            currentOperation: recordingOperationRef.current,
-            operationAtAbort,
-          })
-        ) {
+        // either. Only while this abort still owns the pill: a recording admitted
+        // during the wait above owns it now, and retiring the surface does not.
+        if (shouldAbortPublishIdle({ takeActive: hasActiveTakeRef.current })) {
           await publishIdle();
         }
       } finally {
@@ -3056,20 +3060,16 @@ export const DictationSideEffects = () => {
   }, [intl, publishTerminalOutcome, sendPhaseToPill]);
 
   /**
-   * The idle a finished utterance may still owe the pill.
+   * The idle a finished utterance owes the pill.
    *
-   * A detached take keeps running long after the pill has moved on, and its
-   * finalization paths still end by asking for idle. That request is only
-   * meaningful while no newer recording owns the pill: publishing it during one
-   * would repaint a live recording as ready and read as a lost click, which is
-   * the exact defect the stop gate exists to prevent. Agent mode keeps its stop
-   * serial and its surface open, so it publishes as it always did.
+   * The take holds the pill from the end of capture until its transcript has
+   * been inserted, so this is the publication that hands the surface back. An
+   * abort in progress owns the idle itself, because its native stop and cleanup
+   * have not finished and the microphone is still held.
    */
   const publishIdleForTake = useCallback(
-    async (detached: boolean, lifecycle: DictationLifecycleTrace | null) => {
-      const mayPublish = shouldPublishTakeIdle(detached, {
-        hasActiveTake: hasActiveTakeRef.current,
-        activeRecordingMode: getAppState().activeRecordingMode,
+    async (lifecycle: DictationLifecycleTrace | null) => {
+      const mayPublish = shouldPublishTakeIdle({
         // An abort in progress holds the microphone until its own cleanup ends,
         // and it publishes the idle itself when no newer recording took over.
         teardownOwnsIdle: idleTeardownRef.current > 0,
@@ -3097,7 +3097,6 @@ export const DictationSideEffects = () => {
       lifecycle,
       isAgentMode,
       reviewBeforeInsert,
-      detached,
       isCancelled,
       localDataCleared,
     }: FinalizedRecording): Promise<RawStopResp> => {
@@ -3219,7 +3218,7 @@ export const DictationSideEffects = () => {
         handleTranscriptTimeoutMs: reviewBeforeInsert
           ? REVIEW_HANDLE_TRANSCRIPT_TIMEOUT_MS
           : HANDLE_TRANSCRIPT_TIMEOUT_MS,
-        sendIdle: () => publishIdleForTake(detached, lifecycle),
+        sendIdle: () => publishIdleForTake(lifecycle),
         storeTranscriptionFn: storeUnlessStale,
         refreshMember,
         showToast,
@@ -3288,7 +3287,7 @@ export const DictationSideEffects = () => {
             publishTerminalOutcome(take.outcomeSession, outcome),
           storeTranscriptionFn: storeUnlessStale,
           refreshMember,
-          sendIdle: () => publishIdleForTake(take.detached, take.lifecycle),
+          sendIdle: () => publishIdleForTake(take.lifecycle),
           lifecycle,
           createdAt,
           persistAllowedAtCapture,
@@ -3348,8 +3347,16 @@ export const DictationSideEffects = () => {
       });
       trackAppUsed(appTarget?.name ?? "Unknown");
 
-      // Awaited so an out-of-order finalize cannot overwrite a newer selection.
-      await saveTakeStyleForApp(take, appTarget);
+      // The style write starts here and is never awaited: transcript insertion
+      // and the gate release must not wait on it, so a slow app-target write
+      // cannot hold the pill or block the next recording. Starting it before
+      // delivery keeps the style saved even when delivery fails. It never
+      // rejects, so a failure is logged inside saveManualStyleForApp, and a
+      // choice newer than the stop snapshot refuses the write there.
+      logOnRejection(
+        saveTakeStyleForApp(take, appTarget),
+        "Saving the take style for the app",
+      );
 
       // Manual mode: ONE style applies to the whole utterance and the LATEST
       // selection while recording wins. The stop snapshot (captured before the
@@ -3502,8 +3509,8 @@ export const DictationSideEffects = () => {
   );
 
   /**
-   * Run the detached part of a stop: wait for the utterance in front of this
-   * one, finalize, deliver, and give back everything the take owns.
+   * Run one take: wait for the utterance in front of this one, finalize,
+   * deliver, and give back everything the take owns.
    *
    * The slot is released here, in `finally`, so a take that fails still lets the
    * next one deliver, and the session and strategy are cleaned up only after the
@@ -3526,15 +3533,9 @@ export const DictationSideEffects = () => {
           "delivery-barrier-open",
           `waited=${Math.round(performance.now() - waitedFrom)}ms`,
         );
-        // Only a take that owns the pill labels it: the pill draws stage text
-        // inside its loading presentation, and a detached take released that
-        // phase at stop. Writing the label anyway would either be invisible or
-        // land on the next recording's pill.
-        if (!take.detached) {
-          sendPillStageText(
-            intl.formatMessage({ defaultMessage: "Transcribing" }),
-          );
-        }
+        sendPillStageText(
+          intl.formatMessage({ defaultMessage: "Transcribing" }),
+        );
         res = await finalizeCapturedTake(take);
       } catch (error) {
         const errorName = error instanceof Error ? ` [name=${error.name}]` : "";
@@ -3731,9 +3732,9 @@ export const DictationSideEffects = () => {
     // app-target lookup all run in front of `start_recording`, and the
     // microphone is shut for the whole of it. Nothing was captured, so there is
     // no take: finalizing one would run a transcription on empty audio and
-    // publish the pill's idle from that take's detached path, which is the
-    // loading-then-idle flash with no transcript behind it. Cancelling the
-    // start is what the press meant, and the abort path owns the idle.
+    // publish the pill's idle from that take, which is the loading-then-idle
+    // flash with no transcript behind it. Cancelling the start is what the press
+    // meant, and the abort path owns the idle.
     if (!hasLiveNativeRecording()) {
       getLogger().info(
         "captureStopForTake: the microphone never opened; cancelling the start",
@@ -3840,10 +3841,7 @@ export const DictationSideEffects = () => {
         isAgentMode,
         reviewBeforeInsert,
       } = readOpeningTakeState(getAppState(), recordingLanguageRef.current);
-      const { detached, retiresSurface } = readTakeShape(
-        isAgentMode,
-        reviewBeforeInsert,
-      );
+      const retiresSurface = !isAgentMode;
       const pipelineTrace = pipelineTraceRef.current;
       const lifecycle = lifecycleLogRef.current.trace();
       const clearGeneration = getLocalDataClearGeneration();
@@ -3943,7 +3941,6 @@ export const DictationSideEffects = () => {
         isAgentMode,
         reviewBeforeInsert,
         clearGeneration,
-        detached,
         voiceActivated,
         activationPhrases,
         stopCommandAccepted,
@@ -3958,26 +3955,21 @@ export const DictationSideEffects = () => {
         retiresSurface,
       };
       // The take owns this strategy from here. Cancelling has to reach the
-      // delivery that is still ahead. A detached take draws no progress label,
-      // though it may publish idle when the pill is free: `markDetached` below
-      // suppresses the progress and stage labels this take would otherwise
-      // write, and `publishIdleForTake` decides the idle separately, only when
-      // no recording holds the pill.
+      // delivery that is still ahead.
       // Delivery stops for three reasons: the user's cancel, the take's place in
       // the field closing when it gave its slot back, and a clear of local data
       // starting after this take was captured. The last one has no other guard
-      // on the typing path -- a detached take is not aborted by the clear, and
-      // `simulate_type` writes to the focused field without consulting the write
-      // gate the remote branch uses -- so the words would land after the user
-      // asked for everything to be gone. Persistence reads `cancelled` alone, so
-      // a late transcript is still written to History.
+      // on the typing path -- `simulate_type` writes to the focused field
+      // without consulting the write gate the remote branch uses -- so the words
+      // would land after the user asked for everything to be gone. Persistence
+      // reads `cancelled` alone, so a late transcript is still written to
+      // History.
       strategy.setCancellationCheck(
         () =>
           take.cancelled ||
           take.deliveryClosed ||
           take.clearGeneration !== getLocalDataClearGeneration(),
       );
-      if (detached) strategy.markDetached();
       return { status: "captured", take };
     }, [captureStopForTake, clearRecordingTimers, systemVolumeDim]);
 
@@ -4029,14 +4021,8 @@ export const DictationSideEffects = () => {
       },
       runTake: runDictationTake,
       reportOutcome: reportStopOutcome,
-      onDetachedHandoff: () => {
-        lifecycleLogRef.current.record("finalize-detached");
-      },
-      onDetachedError: (error) => {
-        getLogger().error(`Detached dictation take failed: ${error}`);
-      },
       onRetireError: (error) => {
-        getLogger().warning(`Detached surface retirement failed: ${error}`);
+        getLogger().warning(`Surface retirement failed: ${error}`);
       },
       onCaptureError: (error) => {
         getLogger().error(
