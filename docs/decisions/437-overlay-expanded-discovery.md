@@ -62,7 +62,7 @@ call site is not an inspected surface.
 | `apps/desktop/src/components/settings/AIPostProcessingDialog.tsx` | `Dialog:134` (jsx) |
 | `apps/desktop/src/components/settings/AITranscriptionConfiguration.tsx` | `Select:860` (jsx), `Select:914` (jsx) |
 | `apps/desktop/src/components/settings/AITranscriptionDialog.tsx` | `Dialog:29` (jsx) |
-| `apps/desktop/src/components/settings/ApiKeyList.tsx` | `OpenAICompatibleModelPicker:1182` (jsx), `OpenRouterModelPicker:1214` (jsx), `OllamaModelPicker:1228` (jsx), `GenericModelPicker:1248` (jsx), `Autocomplete:1324` (jsx), `Tooltip:1405` (jsx), `Dialog:2346` (jsx) |
+| `apps/desktop/src/components/settings/ApiKeyList.tsx` | `OpenAICompatibleModelPicker:1204` (jsx), `OpenRouterModelPicker:1236` (jsx), `OllamaModelPicker:1250` (jsx), `GenericModelPicker:1270` (jsx), `Autocomplete:1346` (jsx), `Tooltip:1427` (jsx), `Dialog:2346` (jsx) |
 | `apps/desktop/src/components/settings/AppKeybindingsDialog.tsx` | `Dialog:121` (jsx), `Select:144` (jsx), `Select:208` (jsx), `Select:430` (jsx), `Select:473` (jsx) |
 | `apps/desktop/src/components/settings/AudioDialog.tsx` | `Dialog:74` (jsx) |
 | `apps/desktop/src/components/settings/BackupDialogShell.tsx` | `Dialog:49` (jsx) |

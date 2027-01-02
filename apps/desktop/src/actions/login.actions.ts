@@ -18,6 +18,15 @@ const tryInit = async () => {
   });
 };
 
+export const setMode = (mode: LoginMode): void => {
+  produceAppState((state) => {
+    state.login.mode = mode;
+    state.login.status = "idle";
+    state.login.hasSubmittedRegistration = false;
+    state.login.errorMessage = "";
+  });
+};
+
 export const submitSignIn = async (): Promise<void> => {
   const state = getAppState();
   try {
@@ -97,15 +106,6 @@ export const submitResetPassword = async (): Promise<void> => {
   } finally {
     setMode("passwordResetSent");
   }
-};
-
-export const setMode = (mode: LoginMode): void => {
-  produceAppState((state) => {
-    state.login.mode = mode;
-    state.login.status = "idle";
-    state.login.hasSubmittedRegistration = false;
-    state.login.errorMessage = "";
-  });
 };
 
 export const signOut = async (): Promise<void> => {

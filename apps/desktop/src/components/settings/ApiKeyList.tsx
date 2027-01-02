@@ -800,6 +800,28 @@ type ApiKeySaveRun = {
   onSuccess?: () => void;
 };
 
+// Saving disables the focused button, so focus may fall back to the dialog or
+// body. Do not reclaim it if the user has since moved to another control.
+const captureFormFocus = (restoreButton?: HTMLButtonElement | null) => {
+  const active = document.activeElement;
+  const form = active?.closest("[data-api-key-form]");
+  if (!form || (restoreButton !== undefined && active !== restoreButton)) {
+    return () => false;
+  }
+  const dialog = form.closest('[role="dialog"]');
+  return () => {
+    const current = document.activeElement;
+    return (
+      current === document.body ||
+      current === dialog ||
+      current === dialog?.parentElement ||
+      (restoreButton === undefined
+        ? form.contains(current)
+        : current === active)
+    );
+  };
+};
+
 const runApiKeySave = async (
   run: ApiKeySaveRun,
   write: () => Promise<void>,
@@ -1924,28 +1946,6 @@ const generateApiKeyId = () =>
 
 const isPendingApiKeysStatus = (status: string): boolean =>
   status === "idle" || status === "loading";
-
-// Saving disables the focused button, so focus may fall back to the dialog or
-// body. Do not reclaim it if the user has since moved to another control.
-const captureFormFocus = (restoreButton?: HTMLButtonElement | null) => {
-  const active = document.activeElement;
-  const form = active?.closest("[data-api-key-form]");
-  if (!form || (restoreButton !== undefined && active !== restoreButton)) {
-    return () => false;
-  }
-  const dialog = form.closest('[role="dialog"]');
-  return () => {
-    const current = document.activeElement;
-    return (
-      current === document.body ||
-      current === dialog ||
-      current === dialog?.parentElement ||
-      (restoreButton === undefined
-        ? form.contains(current)
-        : current === active)
-    );
-  };
-};
 
 export const ApiKeyList = ({
   selectedApiKeyId,

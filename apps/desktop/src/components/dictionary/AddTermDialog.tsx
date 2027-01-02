@@ -253,6 +253,28 @@ const AddButtonLabel = ({
     <FormattedMessage defaultMessage="Add" />
   );
 
+/**
+ * Whether the current input can be saved.
+ *
+ * A replacement needs both halves, because one half alone would rewrite every
+ * occurrence into nothing. A glossary can take one or many terms, and blank
+ * lines are dropped rather than counted.
+ */
+const hasSavableTerm = ({
+  isReplacement,
+  source,
+  destination,
+  glossaryCount,
+}: {
+  isReplacement: boolean;
+  source: string;
+  destination: string;
+  glossaryCount: number;
+}) => {
+  if (!isReplacement) return glossaryCount > 0;
+  return source.trim().length > 0 && destination.trim().length > 0;
+};
+
 const useAddTermForm = ({
   open,
   onClose,
@@ -374,28 +396,6 @@ const useAddTermForm = ({
       session.current += 1;
     },
   };
-};
-
-/**
- * Whether the current input can be saved.
- *
- * A replacement needs both halves, because one half alone would rewrite every
- * occurrence into nothing. A glossary can take one or many terms, and blank
- * lines are dropped rather than counted.
- */
-const hasSavableTerm = ({
-  isReplacement,
-  source,
-  destination,
-  glossaryCount,
-}: {
-  isReplacement: boolean;
-  source: string;
-  destination: string;
-  glossaryCount: number;
-}) => {
-  if (!isReplacement) return glossaryCount > 0;
-  return source.trim().length > 0 && destination.trim().length > 0;
 };
 
 const TermSaveFeedback = ({

@@ -41,10 +41,10 @@ beforeEach(() => {
 
 it("reproduces a committed microphone preference whose response was rejected", async () => {
   let stored = createDefaultPreferences();
-  mocks.get.mockImplementation(async () => structuredClone(stored));
-  mocks.save.mockImplementationOnce(async (value) => {
+  mocks.get.mockImplementation(() => Promise.resolve(structuredClone(stored)));
+  mocks.save.mockImplementationOnce((value) => {
     stored = structuredClone(value);
-    throw new Error("synthetic response loss");
+    return Promise.reject(new Error("synthetic response loss"));
   });
 
   await expect(setPreferredMicrophone("First microphone")).rejects.toThrow(
