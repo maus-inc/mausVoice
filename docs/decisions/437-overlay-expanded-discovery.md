@@ -110,6 +110,39 @@ call site is not an inspected surface.
 | `apps/desktop/src/components/transcriptions/TranscriptionsPage.tsx` | `Dialog:295` (jsx), `Select:352` (jsx), `Select:388` (jsx), `ImportAudioDialog:518` (jsx) |
 | `apps/desktop/src/preview/PreviewRoot.tsx` | `Select:140` (jsx), `Tooltip:179` (jsx), `ChangelogDialog:223` (jsx), `GpuMigrationDialog:228` (jsx), `ClearLocalDataDialog:245` (jsx), `ElevationDeclinedDialog:246` (jsx), `UpdateDialog:247` (jsx) |
 
+## Runtime reconciliation, measured in Chromium
+
+The table above lists where overlay code exists. This section records the subset that has been
+driven in a real browser and what it did, so a later pass can tell a measured row from a syntactic
+one. Every row was measured against the simulated desktop, which renders the shipped components
+against the fake Tauri bridge.
+
+Running it again takes three commands. `node scripts/verify/ui-harness.mjs setup` puts Chromium and
+playwright-core under `/tmp`, `pnpm --filter desktop dev:preview` serves the app on port 1420, and a
+script driving `playwright-core` with `PLAYWRIGHT_CHROMIUM_PATH=/tmp/chr/chromium` and
+`LD_LIBRARY_PATH=/tmp/lib:/tmp/chr` reads every value back from the live DOM. Import
+`/tmp/ui-capture-deps/node_modules/playwright-core/index.mjs` directly, because ESM ignores
+`NODE_PATH`.
+
+Measured at 1180 by 820 and 430 by 620, in both colour schemes:
+
+| Surface | Route | What was verified |
+| --- | --- | --- |
+| theme menu | any | keyboard open sets `aria-expanded`, focus enters the menu, Escape closes and returns focus to the trigger, the box stays inside the viewport |
+| profile dialog | `/dashboard` | `aria-labelledby` resolves, fourteen Tab presses stay inside, Escape closes and returns focus to the trigger |
+| microphone dialog | `/dashboard/settings/dictation` | a device listbox inside the dialog closes on the first Escape while the dialog survives, a second Escape closes it, focus lands on the row |
+| history row context menu | `/dashboard/transcriptions` | right-click opens five items, the box stays inside the viewport, ArrowDown drives `aria-activedescendant` to a `menuitem`, Escape closes |
+| history row options menu | `/dashboard/transcriptions` | Enter opens it with focus on the first item, Escape returns focus to the button and clears `aria-expanded` |
+| thread options menu | `/dashboard/chats` | opens on a real click for a row that is not selected, Escape returns focus to the button, holds at 430 by 620 with the list drawer open |
+| thread delete | `/dashboard/chats` | the row disappears, the menu closes, focus moves to the next thread rather than the body |
+| history actions | `/dashboard/transcriptions` | Tab reaches Play, Copy text, Retranscribe, Options, Show more and Details in order, per row |
+
+Two negative results matter as much as the passes. ArrowDown in the history context menu keeps DOM
+focus on the `role="menu"` element and moves `aria-activedescendant` instead, which is a correct
+menu pattern and not a missing focus call. Escape after a mouse right-click on a row with nothing
+focused beforehand lands on `body`, which is what the restore contract specifies, so a later pass
+should not "fix" either one.
+
 ## Snapshot scope and status
 
 This refreshed snapshot was generated with `node apps/desktop/scripts/overlay-discovery.mjs` after merging base `506f8aa5f`, which added the native caption overlay, and adding the `viewport` token module: **175 syntactic candidates across 85 files** in **770 non-test TypeScript source files**. The new candidate is the maximize cell's tooltip in `TitleBar.tsx`, which the caption overlay drives from a native hover event. The generated line references reflect the merged source tree. This is still only candidate discovery. The rows have not each been reconciled to runtime instances, routes, states, keyboard/pointer behavior, themes, locales or native WebView behavior. The separate queue and interaction notes remain partial, not a declaration that any row is closed. The `ActivityHeatmap` tooltip candidate is removed because the overlapping popup was replaced by an inline persistent detail surface. Regenerate this snapshot after any later production-source changes; line numbers and false-positive candidates are not stable IDs.
